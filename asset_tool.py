@@ -8,7 +8,7 @@
 --build includes what is only needed to rebuild it from its scripts.
 Set BLENDER to the Blender program if the check can't find it.
 """
-import json, os, re, shutil, subprocess, sys, tempfile
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
 
 SCHEMA = json.loads((Path(__file__).resolve().parent / 'asset.schema.json').read_text())
@@ -16,11 +16,12 @@ SCHEMA = json.loads((Path(__file__).resolve().parent / 'asset.schema.json').read
 def problems(value, rule=SCHEMA, at='asset.json'):
     """The parts of JSON Schema that asset.schema.json uses, so nothing needs installing."""
     if '$ref' in rule: rule = {**SCHEMA['$defs'][rule['$ref'].rsplit('/', 1)[1]], **{k: v for k, v in rule.items() if k != '$ref'}}
-    kind = {'object': dict, 'array': list, 'string': str}.get(rule.get('type'))
-    if kind and not isinstance(value, kind): return [f"{at} should be {rule['type']}"]
+    kind = {'object': dict, 'array': list, 'string': str, 'integer': int}.get(rule.get('type'))
+    if kind and (not isinstance(value, kind) or kind is int and isinstance(value, bool)): return [f"{at} should be {rule['type']}"]
     out = []
     if 'const' in rule and (value != rule['const'] or isinstance(value, bool)): out.append(f"{at} should be {rule['const']!r}")
     if 'enum' in rule and value not in rule['enum']: out.append(f"{at} should be one of {', '.join(rule['enum'])}")
+    if isinstance(value, int) and value < rule.get('minimum', value): out.append(f'{at} is too small')
     if isinstance(value, str):
         if len(value) < rule.get('minLength', 0): out.append(f'{at} is empty')
         if 'pattern' in rule and not re.search(rule['pattern'].replace('$', r'\Z'), value): out.append(f'{at} is not in the right form: {value!r}')
@@ -53,8 +54,44 @@ def read(folder):
 def git(folder, *args):
     return subprocess.run(['git', '-C', str(folder), *args], capture_output=True, text=True)
 
+RELEASES = 'https://github.com/{}/releases/download/v{}/{}'
+TOO_BIG = 100 * 1024 * 1024   # GitHub refuses bigger files in git
+
+def release_name(path):
+    """The name a file has in a release. GitHub doesn't allow spaces there."""
+    return re.sub(r'[^A-Za-z0-9_-]+', '.', path)
+
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for part in iter(lambda: f.read(1 << 20), b''): h.update(part)
+    return h.hexdigest()
+
+def big_files(folder, data, get):
+    """Download the files that are in the GitHub release and not in git. Never replaces a file that is already there."""
+    failed = 0; owner = '/'.join(data['repository'].split('/')[3:5])
+    for path, want in data.get('release_files', {}).items():
+        to = folder / path; size = f"{want['size'] / 1e6:.0f} MB"
+        if to.exists():
+            same = to.stat().st_size == want['size'] and digest(to) == want['sha256']; print(f"  {path}: {'present' if same else 'a different file is already there'}"); failed |= get and not same; continue
+        if not to.resolve().is_relative_to(folder): print(f'  {path}: would be outside the folder'); failed = 1; continue
+        if not get: print(f'  {path}: missing, {size} from the release'); continue
+        print(f'  getting {path}, {size} ...', flush=True); to.parent.mkdir(parents=True, exist_ok=True); part = to.with_name(to.name + '.part'); h, n = hashlib.sha256(), 0
+        try:
+            with urllib.request.urlopen(RELEASES.format(owner, data['version'], release_name(path)), timeout=60) as r, open(part, 'wb') as f:
+                while (b := r.read(1 << 20)) and n <= want['size']: f.write(b); h.update(b); n += len(b)
+            if n != want['size'] or h.hexdigest() != want['sha256']: raise ValueError('it does not match the size and checksum in asset.json')
+            part.rename(to); print(f'  {path}: downloaded and checked')
+        except (OSError, ValueError) as e: print(f'  FAILED {path}: {e}'); failed = 1
+        finally: part.unlink(missing_ok=True)
+    return int(failed)
+
 def tags(folder):
     return {t for t in git(folder, 'tag').stdout.split() if re.fullmatch(r'v\d+\.\d+\.\d+', t)}
+
+def release_list(folder, at):
+    try: return json.loads(git(folder, 'show', f'{at}:asset.json').stdout).get('release_files', {})
+    except ValueError: return {}
 
 def blender():
     for p in (os.environ.get('BLENDER'), shutil.which('blender'), '/Applications/Blender.app/Contents/MacOS/Blender'):
@@ -91,6 +128,15 @@ def check(folders):
             if data['repository'].split('/')[4] != data['name']: bad.append('repository and name do not match')
             if data['name'] in {**short['open'], **short['build']}: bad.append('it depends on itself')
             bad += [f'{n} has two different versions' for n in short['open'] if short['build'].get(n, short['open'][n]) != short['open'][n]]
+            # files that belong in the release
+            listed = data.get('release_files', {}); tracked = set(git(r, 'ls-files', '-z').stdout.split('\0')) if (r / '.git').exists() else set()
+            for path, want in listed.items():
+                if path in tracked: bad.append(f'{path} is in release_files, but it is also in git')
+                if not (r / path).exists(): notes.append(f'{path} is in the release and is not here, so it was not checked')
+                elif (r / path).stat().st_size != want['size'] or digest(r / path) != want['sha256']: bad.append(f'{path} does not match its size and checksum in release_files')
+            if len({release_name(p).lower() for p in listed}) != len(listed): bad.append('two release_files would get the same name in the release')
+            for p in r.rglob('*'):
+                if '.git' not in p.relative_to(r).parts and not p.name.startswith('._') and p.is_file() and p.stat().st_size > TOO_BIG and p.relative_to(r).as_posix() not in listed: bad.append(f'{p.name} is too big for git, but release_files does not list it')
             # git tag
             if (r / '.git').exists():
                 have = tags(r); newest = max(have, key=lambda t: tuple(map(int, t[1:].split('.'))), default=None)
@@ -122,7 +168,7 @@ def check(folders):
                 if not (d / '.git').exists(): notes.append(f'{n} is not beside it, so its version was not checked'); continue
                 if 'v' + v not in tags(d) and git(d, 'rev-parse', '--is-shallow-repository').stdout.strip() == 'true': notes.append(f'{n} was downloaded without its older versions, so {v} was not checked'); continue
                 if 'v' + v not in tags(d): bad.append(f'{n} has no version {v}'); continue
-                if git(d, 'diff', '--quiet', 'v' + v, 'HEAD', '--', '*.blend', 'maps').returncode: notes.append(f'{n} has changed since version {v}, which this was made with')
+                if git(d, 'diff', '--quiet', 'v' + v, 'HEAD', '--', '*.blend', 'maps').returncode or release_list(d, 'v' + v) != release_list(d, 'HEAD'): notes.append(f'{n} has changed since version {v}, which this was made with')
         print(('FAIL ' if bad else 'ok   ') + r.name + ''.join(f'\n     - {b}' for b in bad) + ''.join(f'\n     . {n}' for n in notes)); bad_total += bool(bad)
     return 1 if bad_total else 0
 
@@ -134,7 +180,8 @@ def walk(folder, build, get):
     folder = Path(folder).resolve(); data, bad = read(folder)
     if bad: sys.exit(f'{folder.name}: ' + '; '.join(bad))
     chosen, queue, failed = {}, [(n, v, folder.name) for n, v in needs(data, build).items()], 0
-    if not queue: print(f'{folder.name} needs nothing else.')
+    if not queue: print(f'{folder.name} needs no other repositories.')
+    failed |= big_files(folder, data, get)
     while queue:
         n, v, by = queue.pop(0); d = folder.parent / n.split('/')[1]
         if n.lower() in chosen:
@@ -156,6 +203,7 @@ def walk(folder, build, get):
         print(f'{n} {v}  (for {by}): {state}')
         if d.exists():
             there, wrong = read(d)
+            if there and not wrong and there['version'] == v: failed |= big_files(d, there, get)
             if there and not wrong: queue += [(a, b, d.name) for a, b in needs(there, False).items()]
     if failed and get: print('Nothing that was already there was changed. Move or update those folders yourself, then run this again.')
     return failed

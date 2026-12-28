@@ -57,6 +57,7 @@ This puts the repositories that Strongbox needs in folders beside it, at the exa
 | `repository` | Yes | Its GitHub address |
 | `blender` | No | `tested` is the version it was made and tested in |
 | `dependencies` | No | `open` and `build`, explained below |
+| `release_files` | No | Files too big for git, explained below. New in 1.1.0 |
 | `sources` | No | Other people's work that is included, such as textures, with `title`, `url` and `license`, and optionally `author` and `download` |
 | `x-` anything | No | Your own additions. Tools ignore them |
 
@@ -72,6 +73,23 @@ The exact rules are in [asset.schema.json](asset.schema.json), a [JSON Schema](h
 - **All the repositories go side by side,** in folders with their own names.
 
 Only GitHub repositories are supported for now.
+
+## Big files
+
+GitHub refuses files over 100 MB in git, and git keeps every old version of the rest. Big files can go in the GitHub release instead, where each can be almost 2 GB. List them in `release_files`:
+
+```json
+"release_files": {
+  "Log - Hero.blend": { "size": 123456789, "sha256": "the file's SHA-256 checksum" }
+}
+```
+
+- **The name is where the file belongs** in the repository. Add it to `.gitignore`, so it isn't in git as well.
+- **Attach it to the release for the same version.** In its name there, every run of characters other than letters, digits, `_` and `-` becomes one dot, so this one is `Log.-.Hero.blend`.
+- **`fetch` puts it in place,** for the asset and for everything it needs, after checking the size and checksum. It never replaces a file that is already there.
+- **Use version 1.1.0 or later** of this format. Older copies of the tool reject files with this entry.
+
+To download one by hand, get it from the repository's Releases page, then rename it.
 
 ## Why not an existing standard?
 
@@ -97,5 +115,6 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.1.0:** adds `release_files`, for files too big for git
 - **1.0.1:** `check` no longer fails a part because `fetch` downloaded only one version of it
 - **1.0.0:** first version

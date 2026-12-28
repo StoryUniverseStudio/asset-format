@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.0.0/asset.schema.json",
+  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.1.0/asset.schema.json",
   "title": "asset.json, format 1",
   "description": "What a 3D asset repository is, and which other repositories it needs.",
   "type": "object",
@@ -29,6 +29,20 @@
       "properties": {
         "open": { "$ref": "#/$defs/repositories", "description": "Needed beside this repository for its files to open properly." },
         "build": { "$ref": "#/$defs/repositories", "description": "Needed beside this repository only to rebuild it from its scripts." }
+      }
+    },
+    "release_files": {
+      "type": "object",
+      "description": "Files too big for git, attached to the GitHub release of this version. The key is where the file belongs in this repository.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.()-]*(/[A-Za-z0-9_][A-Za-z0-9 _.()-]*)*$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["size", "sha256"],
+        "additionalProperties": false,
+        "properties": {
+          "size": { "type": "integer", "minimum": 1, "description": "In bytes." },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
       }
     },
     "sources": {

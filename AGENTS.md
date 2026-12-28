@@ -12,7 +12,7 @@ Defines `asset.json`, which says what a 3D asset repository is and which other r
 
 ## If you need an asset to work
 
-Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits with 1 if anything is missing or has the wrong version. To read `asset.json` yourself, put every repository in `dependencies.open` beside the asset, at tag `v<version>`, in a folder with the repository's name. Then do the same for what those need.
+Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits with 1 if anything is missing or has the wrong version. To read `asset.json` yourself, put every repository in `dependencies.open` beside the asset, at tag `v<version>`, in a folder with the repository's name. Then do the same for what those need. If an `asset.json` has `release_files`, download those from the release `v<version>` too.
 
 ## If you write or change an asset.json
 
@@ -20,6 +20,7 @@ Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits w
 - `dependencies.open`: what the Blender files link to. `dependencies.build`: what the scripts load.
 - Use the version that was really used to make the files, not the newest one.
 - Textures and other included work go in `sources`, not in `dependencies`.
+- Files over 50 MB that change with new versions, and any over 100 MB, go in `release_files` and `.gitignore`, and are attached to the GitHub release. `$schema` must then point to v1.1.0 or later.
 - Then run `python3 asset_tool.py check <folder>`. A line starting with `-` is a fault, and one starting with `.` is only for information.
 
 ## What check can and can't see
@@ -32,7 +33,7 @@ Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits w
 
 - `asset_tool.py` reads its rules from `asset.schema.json`, but understands only the parts of JSON Schema used there now. If you use a new keyword, add it to `problems()` too, and add a test.
 - Files out in the world point to a tagged copy of the schema. Never move a tag. Anything that would make an existing file invalid needs `schema` 2.
-- `fetch` must never change or delete a folder that already exists, and must only download from GitHub.
+- `fetch` must never change or delete a folder that already exists, must only download from GitHub, and must check every release file's size and checksum before putting it in place.
 
 ## Rules for changes
 

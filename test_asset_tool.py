@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for asset_tool.py. No downloads, and Blender isn't needed. Needs git."""
-import contextlib, copy, io, json, subprocess, sys, tempfile, unittest
+import contextlib, copy, hashlib, io, json, subprocess, sys, tempfile, unittest
 from pathlib import Path
 sys.dont_write_bytecode = True
 import asset_tool as T
@@ -17,6 +17,11 @@ class Format(unittest.TestCase):
         for k in T.SCHEMA['required']: d = copy.deepcopy(GOOD); del d[k]; self.assertTrue(T.problems(d), k)
     def test_wrong(self):
         for c in ({'schema': 2}, {'schema': True}, {'version': 'v1.0.0'}, {'version': '1.0'}, {'version': '1.0.0\n'}, {'version': 1}, {'type': 'thing'}, {'title': ''}, {'name': 'My Box'}, {'repository': 'https://example.com/a/b'}, {'dependencies': {'use': {}}}, {'dependencies': []}, {'sources': [{'title': 'x'}]}, {'sources': [{'title': 'x', 'url': 'http://x', 'license': 'y'}]}): self.assertTrue(self.bad(**c), c)
+    def test_release_files(self):
+        ok = {'size': 5, 'sha256': 'a' * 64}; self.assertEqual(self.bad(release_files={'Box - Hero.blend': ok, 'maps/8K/a.jpg': ok}), [])
+        for k in ('../a', '/a', 'a/../b', 'a//b', '.git/config', 'a/.git/x', '-a', 'a\\b', ''): self.assertTrue(self.bad(release_files={k: ok}), k)
+        for v in ({'size': 5}, {**ok, 'size': 0}, {**ok, 'size': True}, {**ok, 'size': '5'}, {**ok, 'sha256': 'x'}, {**ok, 'url': 'https://x'}): self.assertTrue(self.bad(release_files={'a': v}), v)
+        self.assertEqual(T.release_name('Box - Hero.blend'), 'Box.-.Hero.blend')
     def test_unsafe_names(self):
         for n in ('wood', '../wood', 'someone/..', 'someone/../x', '-x/wood', 'someone/-wood', 'someone/wood\n', 'a/b/c'): self.assertTrue(self.bad(dependencies={'open': {n: '1.0.0'}}), n)
         for v in ('*', '^1.0.0', 'main', '--upload-pack=x', ''): self.assertTrue(self.bad(dependencies={'open': {'someone/wood': v}}), v)
@@ -56,6 +61,23 @@ class Folders(unittest.TestCase):
     def test_fetch_leaves_folders_alone(self):
         self.assertEqual(self.run_(T.walk, self.top / 'box', True, True)[0], 0); w = self.top / 'wood'; (w / 'asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'wood', 'version': '3.0.0'})); before = (w / 'asset.json').read_bytes()
         c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1); self.assertIn('version 3.0.0 is already there', o); self.assertEqual((w / 'asset.json').read_bytes(), before)
+    def big(self, body=b'hello', real=b'hello', git=False):   # box has one file in its release
+        old = T.RELEASES; self.addCleanup(lambda: setattr(T, 'RELEASES', old)); host = self.top / 'host'; host.mkdir(); (host / 'Box.-.Hero.blend').write_bytes(real); T.RELEASES = host.as_uri() + '/{2}'
+        if not git: (self.top / 'box/.gitignore').write_text('Box - Hero.blend')
+        else: (self.top / 'box/Box - Hero.blend').write_bytes(body)
+        self.edit(version='1.0.1', release_files={'Box - Hero.blend': {'size': len(body), 'sha256': hashlib.sha256(body).hexdigest()}}); return self.top / 'box/Box - Hero.blend'
+    def test_big_file(self):
+        f = self.big(); c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 0, o); self.assertIn('not here', o)
+        c, o = self.run_(T.walk, self.top / 'box', False, False); self.assertEqual(c, 0, o); self.assertFalse(f.exists())
+        c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 0, o); self.assertEqual(f.read_bytes(), b'hello'); self.assertEqual(self.run_(T.check, [self.top / 'box'])[0], 0)
+        c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertIn('present', o)
+    def test_big_file_wrong(self):
+        for real in (b'jello', b'hello there', b'he'):
+            with self.subTest(real): self.setUp(); f = self.big(real=real); c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1); self.assertIn('does not match', o); self.assertEqual([p.name for p in f.parent.glob('Box*')], [])
+    def test_big_file_kept(self): f = self.big(); f.write_bytes(b'mine'); c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1); self.assertEqual(f.read_bytes(), b'mine'); self.expect('does not match its size')
+    def test_big_file_in_git(self): self.big(git=True); self.expect('also in git')
+    def test_big_file_unlisted(self):
+        old = T.TOO_BIG; self.addCleanup(lambda: setattr(T, 'TOO_BIG', old)); T.TOO_BIG = 2000; (self.top / 'box/huge.bin').write_bytes(b'x' * 3000); self.expect('too big for git')
     def test_other_repository(self): self.git('wood', 'remote', 'add', 'origin', 'https://github.com/else/wood.git'); c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1); self.assertIn('different repository', o)
 
 if __name__ == '__main__': unittest.main()
