@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Tests for asset_tool.py. No downloads, and Blender isn't needed. Needs git."""
+import contextlib, copy, io, json, subprocess, sys, tempfile, unittest
+from pathlib import Path
+sys.dont_write_bytecode = True
+import asset_tool as T
+
+GOOD = {'schema': 1, 'name': 'box', 'title': 'Box', 'description': 'A box.', 'version': '1.0.0', 'type': 'assembly', 'license': 'CC0-1.0', 'repository': 'https://github.com/someone/box',
+        'dependencies': {'open': {'someone/wood': '1.0.0'}, 'build': {'someone/wood': '1.0.0', 'someone/nail': '2.0.0'}}}
+
+class Format(unittest.TestCase):
+    def bad(self, **change):
+        d = copy.deepcopy(GOOD); d.update(change); return T.problems(d)
+    def test_good(self): self.assertEqual(T.problems(GOOD), [])
+    def test_extra(self): self.assertEqual(self.bad(**{'x-mine': {'any': 1}}), []); self.assertTrue(self.bad(mine=1))
+    def test_missing(self):
+        for k in T.SCHEMA['required']: d = copy.deepcopy(GOOD); del d[k]; self.assertTrue(T.problems(d), k)
+    def test_wrong(self):
+        for c in ({'schema': 2}, {'schema': True}, {'version': 'v1.0.0'}, {'version': '1.0'}, {'version': '1.0.0\n'}, {'version': 1}, {'type': 'thing'}, {'title': ''}, {'name': 'My Box'}, {'repository': 'https://example.com/a/b'}, {'dependencies': {'use': {}}}, {'dependencies': []}, {'sources': [{'title': 'x'}]}, {'sources': [{'title': 'x', 'url': 'http://x', 'license': 'y'}]}): self.assertTrue(self.bad(**c), c)
+    def test_unsafe_names(self):
+        for n in ('wood', '../wood', 'someone/..', 'someone/../x', '-x/wood', 'someone/-wood', 'someone/wood\n', 'a/b/c'): self.assertTrue(self.bad(dependencies={'open': {n: '1.0.0'}}), n)
+        for v in ('*', '^1.0.0', 'main', '--upload-pack=x', ''): self.assertTrue(self.bad(dependencies={'open': {'someone/wood': v}}), v)
+
+class Folders(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory(); self.top = Path(self.t.name).resolve(); self.addCleanup(self.t.cleanup); self.real = T.used_by_files; self.addCleanup(lambda: setattr(T, 'used_by_files', self.real))
+        T.used_by_files = lambda folders: {str(self.top / 'box/box.blend'): self.links}
+        self.make('wood', version='1.0.0'); self.make('nail', version='2.0.0'); self.links = [str(self.top / 'wood/wood.blend')]
+        self.make('box', code="load('wood'); load('nail')", **GOOD)
+    def make(self, n, code='', **change):
+        d = self.top / n; (d / 'source').mkdir(parents=True); (d / 'source/build.py').write_text(code); (d / f'{n}.blend').write_text(n)
+        a = {**GOOD, 'dependencies': {}, 'name': n, 'repository': f'https://github.com/someone/{n}', **change}; (d / 'asset.json').write_text(json.dumps(a)); self.git(n, 'init', '-q'); self.save(n, 'v' + a['version'])
+    def git(self, n, *a): subprocess.run(['git', '-C', str(self.top / n), '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', *a], check=True, capture_output=True)
+    def save(self, n, tag): self.git(n, 'add', '-A'); self.git(n, 'commit', '-qm', 'x'); self.git(n, 'tag', tag)
+    def run_(self, f, *a):
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o): c = f(*a)
+        return c, o.getvalue()
+    def edit(self, **change): d = {**GOOD, **change}; (self.top / 'box/asset.json').write_text(json.dumps(d)); self.save('box', 'v' + d['version'])
+    def expect(self, text): c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 1, o); self.assertIn(text, o)
+    def test_good(self): self.assertEqual(self.run_(T.check, [self.top / 'box']), (0, 'ok   box\n'))
+    def test_unlisted_link(self): self.links.append(str(self.top / 'nail/nail.blend')); self.expect('files open nail')
+    def test_unused_link(self): self.links.clear(); self.expect('no file uses it')
+    def test_missing_file(self): self.links.append(str(self.top / 'box/gone.png')); self.expect('missing file, gone.png')
+    def test_outside(self): self.links.append(sys.executable); self.expect('outside the asset folders')
+    def test_unlisted_build(self): self.edit(version='1.0.1', dependencies={'open': GOOD['dependencies']['open'], 'build': {'someone/wood': '1.0.0'}}); self.expect('scripts use nail')
+    def test_unused_build(self): self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {**GOOD['dependencies']['build'], 'someone/rope': '1.0.0'}}); self.expect('lists rope')
+    def test_no_such_version(self): self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {'someone/wood': '1.0.0', 'someone/nail': '9.0.0'}}); self.expect('nail has no version 9.0.0')
+    def test_two_versions(self): self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {'someone/wood': '1.0.1', 'someone/nail': '2.0.0'}}); self.expect('two different versions')
+    def test_untagged(self): (self.top / 'box/asset.json').write_text(json.dumps({**GOOD, 'version': '1.0.1'})); self.expect('newest git tag is v1.0.0')
+    def test_edited_after_tag(self): (self.top / 'box/asset.json').write_text(json.dumps({**GOOD, 'title': 'New'})); self.expect('changed since v1.0.0')
+    def test_newer_part(self): (self.top / 'nail/nail.blend').write_text('new'); self.save('nail', 'v2.1.0'); c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 0); self.assertIn('nail has changed since version 2.0.0', o)
+    def test_fetch_leaves_folders_alone(self):
+        self.assertEqual(self.run_(T.walk, self.top / 'box', True, True)[0], 0); w = self.top / 'wood'; (w / 'asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'wood', 'version': '3.0.0'})); before = (w / 'asset.json').read_bytes()
+        c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1); self.assertIn('version 3.0.0 is already there', o); self.assertEqual((w / 'asset.json').read_bytes(), before)
+    def test_other_repository(self): self.git('wood', 'remote', 'add', 'origin', 'https://github.com/else/wood.git'); c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1); self.assertIn('different repository', o)
+
+if __name__ == '__main__': unittest.main()

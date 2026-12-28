@@ -1,0 +1,42 @@
+# Asset format: notes for AI agents
+
+Defines `asset.json`, which says what a 3D asset repository is and which other repositories it needs. `README.md` explains the format to people. This file covers using and changing it.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `asset.schema.json` | The rules. **This is the master** |
+| `asset_tool.py` | `check`, `fetch` and `tree`. Uses only Python's standard library and git, plus Blender for part of `check` |
+| `test_asset_tool.py` | Tests for the tool. Run `python3 test_asset_tool.py` |
+
+## If you need an asset to work
+
+Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits with 1 if anything is missing or has the wrong version. To read `asset.json` yourself, put every repository in `dependencies.open` beside the asset, at tag `v<version>`, in a folder with the repository's name. Then do the same for what those need.
+
+## If you write or change an asset.json
+
+- `version` must match the newest git tag, without the `v`.
+- `dependencies.open`: what the Blender files link to. `dependencies.build`: what the scripts load.
+- Use the version that was really used to make the files, not the newest one.
+- Textures and other included work go in `sources`, not in `dependencies`.
+- Then run `python3 asset_tool.py check <folder>`. A line starting with `-` is a fault, and one starting with `.` is only for information.
+
+## What check can and can't see
+
+- It opens every `.blend` in Blender without running scripts, and lists linked libraries and images.
+- It finds build dependencies by looking for quoted folder names in `source/*.py`. A name that is put together in code is missed.
+- It can only check versions of repositories that are beside the asset.
+
+## Change it
+
+- `asset_tool.py` reads its rules from `asset.schema.json`, but understands only the parts of JSON Schema used there now. If you use a new keyword, add it to `problems()` too, and add a test.
+- Files out in the world point to a tagged copy of the schema. Never move a tag. Anything that would make an existing file invalid needs `schema` 2.
+- `fetch` must never change or delete a folder that already exists, and must only download from GitHub.
+
+## Rules for changes
+
+- Keep everything CC0.
+- Say in the readme that AI was used, and name the model.
+- Don't put personal details, private project names or folder paths in any file.
+- Add a line to **Versions** in the readme, and tag the release to match.

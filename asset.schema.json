@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.0.0/asset.schema.json",
+  "title": "asset.json, format 1",
+  "description": "What a 3D asset repository is, and which other repositories it needs.",
+  "type": "object",
+  "required": ["schema", "name", "title", "description", "version", "type", "license", "repository"],
+  "additionalProperties": false,
+  "patternProperties": { "^x-": { "description": "Anything you want to add yourself. Tools ignore it." } },
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": 1, "description": "The version of this format." },
+    "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "The repository's name." },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "minLength": 1 },
+    "version": { "$ref": "#/$defs/version", "description": "This release. Its git tag is the same with a v in front, such as v1.2.0." },
+    "type": { "enum": ["model", "material", "effect", "assembly"], "description": "An assembly is made of separate objects from other assets." },
+    "license": { "type": "string", "minLength": 1, "description": "An SPDX licence identifier, such as CC0-1.0." },
+    "repository": { "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" },
+    "blender": {
+      "type": "object",
+      "required": ["tested"],
+      "additionalProperties": false,
+      "properties": { "tested": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$", "description": "The version it was made and tested in. Others may work." } }
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "open": { "$ref": "#/$defs/repositories", "description": "Needed beside this repository for its files to open properly." },
+        "build": { "$ref": "#/$defs/repositories", "description": "Needed beside this repository only to rebuild it from its scripts." }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "description": "Other people's work that is included in this repository. These are credits, not dependencies.",
+      "items": {
+        "type": "object",
+        "required": ["title", "url", "license"],
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "author": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "pattern": "^https://" },
+          "license": { "type": "string", "minLength": 1 },
+          "download": { "type": "string", "pattern": "^https://", "description": "The exact file that was used." }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
+    "repositories": {
+      "type": "object",
+      "description": "GitHub owner/name, and the exact version that was used.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" },
+      "additionalProperties": { "$ref": "#/$defs/version" }
+    }
+  }
+}
