@@ -26,6 +26,8 @@ def problems(value, rule=SCHEMA, at='asset.json'):
         if len(value) < rule.get('minLength', 0): out.append(f'{at} is empty')
         if 'pattern' in rule and not re.search(rule['pattern'].replace('$', r'\Z'), value): out.append(f'{at} is not in the right form: {value!r}')
     if isinstance(value, list):
+        if len(value) < rule.get('minItems', 0): out.append(f'{at} is empty')
+        if rule.get('uniqueItems') and any(v in value[:i] for i, v in enumerate(value)): out.append(f'{at} has the same thing twice')
         for i, v in enumerate(value): out += problems(v, rule.get('items', {}), f'{at}[{i}]')
     if isinstance(value, dict):
         out += [f'{at} has no {k}' for k in rule.get('required', []) if k not in value]
@@ -86,6 +88,26 @@ def big_files(folder, data, get):
         finally: part.unlink(missing_ok=True)
     return int(failed)
 
+def picture_size(path):
+    """Width and height of a JPEG or PNG, or None if it is neither."""
+    d = Path(path).read_bytes()
+    if d[:8] == b'\x89PNG\r\n\x1a\n' and len(d) >= 24: return int.from_bytes(d[16:20], 'big'), int.from_bytes(d[20:24], 'big')
+    i = 2
+    while d[:2] == b'\xff\xd8' and i + 9 <= len(d) and d[i] == 0xff:
+        if 0xc0 <= d[i + 1] <= 0xcf and d[i + 1] not in (0xc4, 0xc8, 0xcc): return int.from_bytes(d[i + 7:i + 9], 'big'), int.from_bytes(d[i + 5:i + 7], 'big')
+        i += 2 + int.from_bytes(d[i + 2:i + 4], 'big')
+
+def thumbnail_faults(folder, path):
+    p = folder / path
+    if not p.is_file() or not p.resolve().is_relative_to(folder): return [f'thumbnail points to a missing file, {path}']
+    size = picture_size(p); kind = '.png' if p.read_bytes()[:4] == b'\x89PNG' else '.jpg'; out = []
+    if not size: return [f'{path} is not a JPEG or PNG picture']
+    if kind != p.suffix: out.append(f'{path} is really a {kind} picture')
+    if size[0] != size[1]: out.append(f'{path} is not square, but {size[0]} x {size[1]}')
+    if min(size) < 256: out.append(f'{path} is smaller than 256 pixels')
+    if p.stat().st_size > 200_000: out.append(f'{path} is over 200 kB')
+    return out
+
 def tags(folder):
     return {t for t in git(folder, 'tag').stdout.split() if re.fullmatch(r'v\d+\.\d+\.\d+', t)}
 
@@ -128,6 +150,7 @@ def check(folders):
             if data['repository'].split('/')[4] != data['name']: bad.append('repository and name do not match')
             if data['name'] in {**short['open'], **short['build']}: bad.append('it depends on itself')
             bad += [f'{n} has two different versions' for n in short['open'] if short['build'].get(n, short['open'][n]) != short['open'][n]]
+            if 'thumbnail' in data: bad += thumbnail_faults(r, data['thumbnail'])
             # files that belong in the release
             listed = data.get('release_files', {}); tracked = set(git(r, 'ls-files', '-z').stdout.split('\0')) if (r / '.git').exists() else set()
             for path, want in listed.items():

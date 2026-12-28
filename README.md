@@ -29,7 +29,7 @@ This puts the repositories that Strongbox needs in folders beside it, at the exa
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.0.0/asset.schema.json",
+  "$schema": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.2.0/asset.schema.json",
   "schema": 1,
   "name": "strongbox",
   "title": "Strongbox",
@@ -38,6 +38,8 @@ This puts the repositories that Strongbox needs in folders beside it, at the exa
   "type": "assembly",
   "license": "CC0-1.0",
   "repository": "https://github.com/StoryUniverseStudio/strongbox",
+  "tags": ["box", "chest", "iron", "oak", "storage"],
+  "thumbnail": "images/thumbnail.jpg",
   "blender": { "tested": "5.3" },
   "dependencies": {
     "open": { "StoryUniverseStudio/wood-oak": "1.0.4" },
@@ -55,6 +57,8 @@ This puts the repositories that Strongbox needs in folders beside it, at the exa
 | `type` | Yes | `model`, `material`, `effect` or `assembly`. An assembly is made of separate objects from other assets |
 | `license` | Yes | An [SPDX identifier](https://spdx.org/licenses/) |
 | `repository` | Yes | Its GitHub address |
+| `tags` | No | Words to find it by, explained below. New in 1.2.0 |
+| `thumbnail` | No | A small square picture, explained below. New in 1.2.0 |
 | `blender` | No | `tested` is the version it was made and tested in |
 | `dependencies` | No | `open` and `build`, explained below |
 | `release_files` | No | Files too big for git, explained below. New in 1.1.0 |
@@ -91,6 +95,20 @@ GitHub refuses files over 100 MB in git, and git keeps every old version of the 
 
 To download one by hand, get it from the repository's Releases page, then rename it.
 
+## Tags and thumbnail
+
+These are for asset browsers, catalogues and search, so someone can find an asset without opening it.
+
+```json
+"tags": ["axe", "hand-tool", "iron", "woodworking"],
+"thumbnail": "images/thumbnail.jpg"
+```
+
+- **Tags** are singular, in lower case, with hyphens instead of spaces. Say what it is, what it's made of, what it's for and, if it matters, its period. Leave out the `type`, because that has its own entry.
+- **The thumbnail** is one square JPEG or PNG, at least 256 pixels wide and at most 200 kB. 512 pixels is a good size.
+- **Show one thing, filling the square,** on a plain background. For a material, show it on a ball.
+- **Use version 1.2.0 or later** of this format. Older copies of the tool reject files with these entries.
+
 ## Why not an existing standard?
 
 These were checked in December 2026:
@@ -115,6 +133,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.2.0:** adds `tags` and `thumbnail`
 - **1.1.0:** adds `release_files`, for files too big for git
 - **1.0.1:** `check` no longer fails a part because `fetch` downloaded only one version of it
 - **1.0.0:** first version

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.1.0/asset.schema.json",
+  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.2.0/asset.schema.json",
   "title": "asset.json, format 1",
   "description": "What a 3D asset repository is, and which other repositories it needs.",
   "type": "object",
@@ -17,6 +17,14 @@
     "type": { "enum": ["model", "material", "effect", "assembly"], "description": "An assembly is made of separate objects from other assets." },
     "license": { "type": "string", "minLength": 1, "description": "An SPDX licence identifier, such as CC0-1.0." },
     "repository": { "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" },
+    "tags": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Words to find it by. Singular, in lower case, with hyphens instead of spaces.",
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+    },
+    "thumbnail": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*(/[A-Za-z0-9_][A-Za-z0-9_-]*)*\\.(jpg|png)$", "description": "A small square picture in this repository, usually images/thumbnail.jpg. At least 256 pixels wide, and at most 200 kB." },
     "blender": {
       "type": "object",
       "required": ["tested"],

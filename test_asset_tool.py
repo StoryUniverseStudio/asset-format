@@ -22,6 +22,12 @@ class Format(unittest.TestCase):
         for k in ('../a', '/a', 'a/../b', 'a//b', '.git/config', 'a/.git/x', '-a', 'a\\b', ''): self.assertTrue(self.bad(release_files={k: ok}), k)
         for v in ({'size': 5}, {**ok, 'size': 0}, {**ok, 'size': True}, {**ok, 'size': '5'}, {**ok, 'sha256': 'x'}, {**ok, 'url': 'https://x'}): self.assertTrue(self.bad(release_files={'a': v}), v)
         self.assertEqual(T.release_name('Box - Hero.blend'), 'Box.-.Hero.blend')
+    def test_tags(self):
+        self.assertEqual(self.bad(tags=['axe', 'hand-tool', '1800s']), [])
+        for v in ([], ['axe', 'axe'], ['Axe'], ['hand tool'], ['-axe'], [''], [1], 'axe'): self.assertTrue(self.bad(tags=v), v)
+    def test_thumbnail_path(self):
+        for v in ('images/thumbnail.jpg', 'a.png'): self.assertEqual(self.bad(thumbnail=v), [], v)
+        for v in ('', '/a.jpg', '../a.jpg', 'a/../b.jpg', 'a.gif', 'https://example.com/a.jpg', '.git/a.jpg', 1): self.assertTrue(self.bad(thumbnail=v), v)
     def test_unsafe_names(self):
         for n in ('wood', '../wood', 'someone/..', 'someone/../x', '-x/wood', 'someone/-wood', 'someone/wood\n', 'a/b/c'): self.assertTrue(self.bad(dependencies={'open': {n: '1.0.0'}}), n)
         for v in ('*', '^1.0.0', 'main', '--upload-pack=x', ''): self.assertTrue(self.bad(dependencies={'open': {'someone/wood': v}}), v)
@@ -66,6 +72,17 @@ class Folders(unittest.TestCase):
         if not git: (self.top / 'box/.gitignore').write_text('Box - Hero.blend')
         else: (self.top / 'box/Box - Hero.blend').write_bytes(body)
         self.edit(version='1.0.1', release_files={'Box - Hero.blend': {'size': len(body), 'sha256': hashlib.sha256(body).hexdigest()}}); return self.top / 'box/Box - Hero.blend'
+    def thumb(self, data):
+        (self.top / 'box/t.png').write_bytes(data); self.edit(version='1.0.1', thumbnail='t.png')
+    def png(self, w, h, extra=0): return b'\x89PNG\r\n\x1a\n' + b'\0\0\0\rIHDR' + w.to_bytes(4, 'big') + h.to_bytes(4, 'big') + b'\0' * extra
+    def test_thumbnail(self): self.thumb(self.png(512, 512)); self.assertEqual(self.run_(T.check, [self.top / 'box'])[0], 0)
+    def test_thumbnail_wide(self): self.thumb(self.png(512, 300)); self.expect('not square')
+    def test_thumbnail_small(self): self.thumb(self.png(128, 128)); self.expect('smaller than 256')
+    def test_thumbnail_heavy(self): self.thumb(self.png(512, 512, 200_000)); self.expect('over 200 kB')
+    def test_thumbnail_broken(self): self.thumb(b'text'); self.expect('not a JPEG or PNG')
+    def test_thumbnail_cut_short(self): self.thumb(b'\xff\xd8\xff'); self.expect('not a JPEG or PNG')
+    def test_thumbnail_jpeg(self): self.thumb(b'\xff\xd8\xff\xe0\0\x04ab\xff\xc0\0\x11\x08\x02\0\x02\0'); self.assertEqual(T.picture_size(self.top / 'box/t.png'), (512, 512)); self.expect('really a .jpg')
+    def test_thumbnail_missing(self): self.edit(version='1.0.1', thumbnail='gone.jpg'); self.expect('missing file, gone.jpg')
     def test_big_file(self):
         f = self.big(); c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 0, o); self.assertIn('not here', o)
         c, o = self.run_(T.walk, self.top / 'box', False, False); self.assertEqual(c, 0, o); self.assertFalse(f.exists())

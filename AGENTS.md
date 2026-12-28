@@ -21,6 +21,7 @@ Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits w
 - Use the version that was really used to make the files, not the newest one.
 - Textures and other included work go in `sources`, not in `dependencies`.
 - Files over 50 MB that change with new versions, and any over 100 MB, go in `release_files` and `.gitignore`, and are attached to the GitHub release. `$schema` must then point to v1.1.0 or later.
+- `tags`: singular, lower case, hyphens for spaces. Reuse words that other assets already have before making new ones. `thumbnail`: a square picture, normally `images/thumbnail.jpg` at 512 pixels. With either, `$schema` must point to v1.2.0 or later.
 - Then run `python3 asset_tool.py check <folder>`. A line starting with `-` is a fault, and one starting with `.` is only for information.
 
 ## What check can and can't see
