@@ -46,6 +46,9 @@ class Folders(unittest.TestCase):
     def test_unlisted_build(self): self.edit(version='1.0.1', dependencies={'open': GOOD['dependencies']['open'], 'build': {'someone/wood': '1.0.0'}}); self.expect('scripts use nail')
     def test_unused_build(self): self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {**GOOD['dependencies']['build'], 'someone/rope': '1.0.0'}}); self.expect('lists rope')
     def test_no_such_version(self): self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {'someone/wood': '1.0.0', 'someone/nail': '9.0.0'}}); self.expect('nail has no version 9.0.0')
+    def test_shallow_part(self):
+        self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {'someone/wood': '1.0.0', 'someone/nail': '1.0.0'}}); self.git('nail', 'commit', '--allow-empty', '-qm', 'y'); (self.top / 'nail').rename(self.top / 'full')
+        subprocess.run(['git', 'clone', '-q', '--depth', '1', (self.top / 'full').as_uri(), str(self.top / 'nail')], check=True, capture_output=True); c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 0, o); self.assertIn('without its older versions', o)
     def test_two_versions(self): self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {'someone/wood': '1.0.1', 'someone/nail': '2.0.0'}}); self.expect('two different versions')
     def test_untagged(self): (self.top / 'box/asset.json').write_text(json.dumps({**GOOD, 'version': '1.0.1'})); self.expect('newest git tag is v1.0.0')
     def test_edited_after_tag(self): (self.top / 'box/asset.json').write_text(json.dumps({**GOOD, 'title': 'New'})); self.expect('changed since v1.0.0')

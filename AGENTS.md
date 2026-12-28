@@ -26,7 +26,7 @@ Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits w
 
 - It opens every `.blend` in Blender without running scripts, and lists linked libraries and images.
 - It finds build dependencies by looking for quoted folder names in `source/*.py`. A name that is put together in code is missed.
-- It can only check versions of repositories that are beside the asset.
+- It can only check versions of repositories that are beside the asset. `fetch` downloads one version of each, so some versions are reported as not checked.
 
 ## Change it
 

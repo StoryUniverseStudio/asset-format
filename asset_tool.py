@@ -120,6 +120,7 @@ def check(folders):
             for n, v in sorted({**short['build'], **short['open']}.items()):
                 d = r.parent / n
                 if not (d / '.git').exists(): notes.append(f'{n} is not beside it, so its version was not checked'); continue
+                if 'v' + v not in tags(d) and git(d, 'rev-parse', '--is-shallow-repository').stdout.strip() == 'true': notes.append(f'{n} was downloaded without its older versions, so {v} was not checked'); continue
                 if 'v' + v not in tags(d): bad.append(f'{n} has no version {v}'); continue
                 if git(d, 'diff', '--quiet', 'v' + v, 'HEAD', '--', '*.blend', 'maps').returncode: notes.append(f'{n} has changed since version {v}, which this was made with')
         print(('FAIL ' if bad else 'ok   ') + r.name + ''.join(f'\n     - {b}' for b in bad) + ''.join(f'\n     . {n}' for n in notes)); bad_total += bool(bad)

@@ -97,4 +97,5 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.0.1:** `check` no longer fails a part because `fetch` downloaded only one version of it
 - **1.0.0:** first version
