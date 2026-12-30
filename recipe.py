@@ -180,7 +180,8 @@ def faults(recipe, library=None, beside=None, chosen=None):
         if p['part'] in parts: seen_parts.add(p['part'])
         else: bad(f'{at}: {p["part"]} is not in parts')
         if 'collection' in p and p['collection'] not in cols: bad(f'{at}: there is no collection called {p["collection"]}')
-        if 'mesh' in p and 'path' in p: bad(f'{at} starts from both a mesh and a line')
+        if sum(k in p for k in ('mesh', 'path', 'start')) > 1: bad(f'{at} starts from more than one thing. Use only one of mesh, path and start')
+        if 'start' in p and ('splits' in p or p.get('cutter') or any('cut' in q for q in p.get('then', []))): bad(f'{at} is hair, which cannot be cut or split')
         if 'mesh' in p: file(p['mesh']['from'], at)
         if 'path' in p: line(p['path'], at)
         settings(p.get('settings', {}), at); [value(v, f'{at}, {k}') for k, v in p.get('properties', {}).items()]

@@ -207,7 +207,11 @@ def of_control(o):
 def size(obs):
     lo, hi = np.full(3, np.inf), np.full(3, -np.inf); dg = bpy.context.evaluated_depsgraph_get()
     for o in obs:
-        if o.type != 'MESH' or o.hide_render: continue
+        if o.type not in ('MESH', 'CURVES') or o.hide_render: continue
+        if o.type == 'CURVES':
+            e = o.evaluated_get(dg); p = np.empty(len(e.data.points) * 3, 'f'); e.data.points.foreach_get('position', p)
+            if len(p): q = p.reshape(-1, 3) @ np.array(e.matrix_world)[:3, :3].T + np.array(e.matrix_world)[:3, 3]; lo, hi = np.minimum(lo, q.min(0)), np.maximum(hi, q.max(0))
+            continue
         e = o.evaluated_get(dg); m = e.to_mesh(); p = np.empty(len(m.vertices) * 3, 'f'); m.vertices.foreach_get('co', p); e.to_mesh_clear()
         if len(p): q = p.reshape(-1, 3) @ np.array(e.matrix_world)[:3, :3].T + np.array(e.matrix_world)[:3, 3]; lo, hi = np.minimum(lo, q.min(0)), np.maximum(hi, q.max(0))
     return [round(float(v), 4) + 0. for v in hi - lo] if np.isfinite(lo).all() else None
@@ -223,7 +227,7 @@ def code():   # anything in the file that is a script, or needs one to be allowe
     out = [f'holds a text block, {x.name}. Take it out, because it could be a script' for x in bpy.data.texts if not x.library]
     trees = [*bpy.data.node_groups, *(x.node_tree for x in bpy.data.materials if x.node_tree)]
     out += [f'has a script node in {t.name}' for t in trees if not t.library for n in t.nodes if n.bl_idname == 'ShaderNodeScript']
-    for kind in ('objects', 'meshes', 'curves', 'materials', 'node_groups', 'shape_keys', 'scenes', 'lights', 'cameras'):
+    for kind in ('objects', 'meshes', 'curves', 'hair_curves', 'materials', 'node_groups', 'shape_keys', 'scenes', 'lights', 'cameras'):
         for x in getattr(bpy.data, kind):
             if not x.library and x.animation_data and any(c.driver.type == 'SCRIPTED' and not c.driver.is_simple_expression for c in x.animation_data.drivers): out.append(f'has a formula on {x.name} that needs Python to be allowed')
     return out

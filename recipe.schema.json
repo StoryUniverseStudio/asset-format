@@ -388,6 +388,12 @@
        }
       }
      },
+     "start": {
+      "enum": [
+       "hair"
+      ],
+      "description": "What the part starts from. Hair is needed for a part that makes strands, because Blender does not show strands made on a mesh"
+     },
      "scale": {
       "type": "array",
       "minItems": 3,

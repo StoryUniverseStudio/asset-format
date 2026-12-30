@@ -208,6 +208,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.5.0:** recipes can hold hair. A piece can start from hair, ready-made versions keep real strands, and `compare.py` compares them
 - **1.4.0:** adds recipes, with a compiler, a checker and a comparison tool. Adds `recipes` to `asset.json`, and a guide for AI agents that every asset can share. `check` now refuses Blender files that hold scripts
 - **1.3.1:** `check` no longer takes the same shape with different wear for a copy
 - **1.3.0:** adds `interface` and `describe`. Assets link to their parts instead of copying them, and `check` looks for copies. `fetch` picks versions that work together, where it used to need an exact match

@@ -86,6 +86,7 @@ A recipe sits in its repository with the name of the asset, such as `dorm-desk/D
 | `part`, `settings`, `materials` | The node group, its inputs, and its material slots. Leave out settings that stay at the part's default |
 | `mesh` | A stored mesh to start from, as `{"from": "repository/File", "object": "Name"}`. It's linked, never copied |
 | `path` | A line to start from, for a part that follows one. See [Lines](#lines) |
+| `start` | `"hair"` for a part that makes strands, such as an eyebrow. Blender doesn't show strands that nodes make on a mesh. Use only one of `mesh`, `path` and `start` |
 | `at` | Its origin |
 | `x`, `y` or `turn` | Which way its own X and Y point, or angles round X, Y and Z |
 | `scale` | Avoid it. Use the part's own size settings |
@@ -111,6 +112,12 @@ Give `Detail` only to a piece that must never be finer than that, such as a boar
 - **Smooth:** each point is a place, and the line has `"smooth": true`. It rounds itself off like a rope or cable. It passes near its points, and touches only the first and last. It needs at least 4 points.
 
 Keep 9 figures in points that ropes and straps follow. Fewer can change how many rings they get.
+
+### Hair
+
+A piece with `"start": "hair"` begins as an empty hair object, and its part grows the strands. The part should store a `radius` on each point and set its own material. Properties and settings work as on any other piece, so the part can take the surface it grows on as `{"piece": "body"}`.
+
+Ready-made versions keep real strands. They are never turned into tubes.
 
 ### An assembly inside an assembly
 

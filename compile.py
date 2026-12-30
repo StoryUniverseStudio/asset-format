@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.4.0'   # the same as the asset-format release it comes in
+VERSION = '1.5.0'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -205,7 +205,7 @@ class Assembly:
         for p in r.get('assemblies', []):
             if self.live or self.number(p.get('show', 1)): self.put_assembly(scene, p)
         for p in todo:
-            n = self.named(p); o = self.pieces[p['name']] = bpy.data.objects.new(n, self.line(n, p['path']) if 'path' in p else self.load(p['mesh']['from'], 'objects', p['mesh']['object']).data if 'mesh' in p else bpy.data.meshes.new(n)); (self.cols[p['collection']] if 'collection' in p else self.top).objects.link(o)
+            n = self.named(p); o = self.pieces[p['name']] = bpy.data.objects.new(n, bpy.data.hair_curves.new(n) if p.get('start') == 'hair' else self.line(n, p['path']) if 'path' in p else self.load(p['mesh']['from'], 'objects', p['mesh']['object']).data if 'mesh' in p else bpy.data.meshes.new(n)); (self.cols[p['collection']] if 'collection' in p else self.top).objects.link(o)
             if p.get('collection') not in loose: o.parent = self.places[p['on']] if 'on' in p else self.root
             self.place_it(o, p)
         for p in todo:
@@ -232,10 +232,22 @@ class Assembly:
         return self
 
     # -- ready-made: fixed shapes, with nothing left to work out
+    def hair(self, o):   # real strands, with everything the nodes stored on them
+        e = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        if type(e) != bpy.types.Curves or not len(e.curves): stop(f'{o.name} starts from hair, but its part makes no hair at {self.level}')
+        n = e.copy(); n.name = o.name; [n.attributes.remove(n.attributes[a]) for a in [a.name for a in n.attributes if a.name.startswith('.')]]
+        for i, m in enumerate(n.materials):
+            if m: n.materials[i] = m.original
+        used = {q.value for q in n.attributes['material_index'].data} if 'material_index' in n.attributes else {0}
+        if any(i >= len(n.materials) or not n.materials[i] for i in used): stop(f'{o.name} has hair with no material')
+        n.use_fake_user = False; return n
+
     def shape(self, o):
+        if o.type == 'CURVES': return self.hair(o)
         dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg); me.name = o.name; return me
 
     def check(self, name, me):
+        if type(me) == bpy.types.Curves: return me   # hair has no surface to have gaps
         bm = bmesh.new(); bm.from_mesh(me); gaps = sum(len(e.link_faces) != 2 for e in bm.edges); size = bm.calc_volume(signed=True); bm.free()
         if not len(me.polygons) or not me['open'] and (gaps or size <= 0): stop(f'{name} is not a closed surface at {self.level}: {gaps} gaps')
         i = np.empty(len(me.polygons), 'i'); me.polygons.foreach_get('material_index', i); used = sorted(set(i.tolist()))
@@ -247,7 +259,7 @@ class Assembly:
         for a in self.parts_of: a.fixed = seen; a.freeze()
         made, swaps, halves = {}, [], []
         for p in [p for p in self.r.get('pieces', []) if p['name'] in self.pieces and not p.get('cutter')]:
-            o = self.pieces[p['name']]; same = json.dumps([p['part'], {k: self.number(v) if not isinstance(v, dict) else v for k, v in p.get('settings', {}).items()}, p.get('materials'), p.get('path'), p.get('mesh'), p.get('open')], sort_keys=True) if not p.get('then') and not p.get('splits') else p['name']
+            o = self.pieces[p['name']]; same = json.dumps([p['part'], {k: self.number(v) if not isinstance(v, dict) else v for k, v in p.get('settings', {}).items()}, p.get('materials'), p.get('path'), p.get('mesh'), p.get('open'), p.get('start')], sort_keys=True) if not p.get('then') and not p.get('splits') else p['name']
             if twin and p['name'] in twin:
                 me, half = twin[p['name']]; swaps.append((o, me)); halves += [(o, p, half)] if half else []; continue
             if same not in made:
@@ -258,9 +270,9 @@ class Assembly:
         seen.setdefault(me_too, mine)
         for i, (o, me) in enumerate(swaps):
             old = o.data; o.modifiers.clear()
-            if o.type == 'MESH':
+            if o.type in ('MESH', 'CURVES'):
                 o.data = me
-                if not old.library: bpy.data.meshes.remove(old)
+                if not old.library: (bpy.data.meshes if o.type == 'MESH' else bpy.data.hair_curves).remove(old)
                 continue
             n = bpy.data.objects.new('new', me); [n.__setitem__(k, o[k]) for k in o.keys()]; o.users_collection[0].objects.link(n); n.parent = o.parent; n.matrix_basis = o.matrix_basis.copy(); name = o.name; self.pieces = {k: n if v == o else v for k, v in self.pieces.items()}; bpy.data.objects.remove(o); bpy.data.curves.remove(old); n.name = name   # a line can't hold a finished shape
         for o, p, me in halves:
@@ -285,7 +297,7 @@ def make(recipe, library, out, title=None, level=None, settings=None, swap=None)
     bpy.ops.wm.read_factory_settings(use_empty=True); s = bpy.context.scene; s.unit_settings.system = 'METRIC'; a = Assembly(recipe, library, title, level, settings, swap).build(s)
     if level:
         a.freeze()
-        for m in bpy.data.meshes:
+        for m in [*bpy.data.meshes, *bpy.data.hair_curves]:
             for k in ('checked', 'open'):
                 if k in m and not m.library: del m[k]
     else:
@@ -293,7 +305,7 @@ def make(recipe, library, out, title=None, level=None, settings=None, swap=None)
         if wrong: stop(f'these formulas do not work as drivers: {wrong[:4]}')
     bpy.data.orphans_purge(do_recursive=True); [bpy.data.libraries.remove(x) for x in list(bpy.data.libraries) if not x.users_id]
     name = f'{title} - {level}' if level else recipe['name']; bpy.context.preferences.filepaths.save_version = 0; os.makedirs(out, exist_ok=True); bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, name + '.blend'), compress=True, relative_remap=True)
-    print('MADE', name, len(a.pieces), 'pieces,', len({o.data.name for o in bpy.data.objects if o.type == 'MESH' and not o.library}), 'shapes')
+    print('MADE', name, len(a.pieces), 'pieces,', len({o.data.name for o in bpy.data.objects if o.type in ('MESH', 'CURVES') and not o.library}), 'shapes')
 
 
 def main():

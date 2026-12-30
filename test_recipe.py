@@ -42,6 +42,9 @@ class Recipes(unittest.TestCase):
         line = lambda pts: (lambda r: r['pieces'][0].update(path={'points': pts, 'smooth': True}))
         r = copy.deepcopy(GOOD); line([[0, 0, i] for i in range(4)])(r); self.assertEqual(faults(r), [])
         self.bad(line([[0, 0, i] for i in range(3)]), 'at least 4'); self.bad(line([[[0, 0, i]] * 3 for i in range(4)]), 'places only')
+    def test_hair(self):
+        r = copy.deepcopy(GOOD); r['pieces'][0]['start'] = 'hair'; self.assertEqual(faults(r), [])
+        self.bad(lambda r: r['pieces'][0].update(start='wire'), 'one of'); self.bad(lambda r: r['pieces'][0].update(start='hair', path={'points': [[0, 0, 0], [0, 0, 1]]}), 'only one'); self.bad(lambda r: r['pieces'][0].update(start='hair', cutter=True), 'cannot be cut')
     def test_swaps(self): self.assertEqual(used_materials(GOOD, {'Oak': 'Pine'}), {'Pine'})
 
 if __name__ == '__main__': unittest.main()
