@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.5.0'   # the same as the asset-format release it comes in
+VERSION = '1.5.1'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -40,9 +40,28 @@ class Assembly:
         self.known = {c['as']: given.get(c['name'], c['default']) for c in self.controls}
         self.loaded = inside.loaded if inside else {}; self.fixed_numbers = {k: self.stored(k, v) for k, v in recipe.get('read', {}).items()}; self.known |= self.fixed_numbers
         for k, v in recipe.get('worked_out', {}).items(): self.known[k] = self.number(v)
+        self.all_tries = self.tries()
         self.pieces = {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
 
     # -- values
+    def tries(self):   # the numbers a formula could see: as it is now, all controls at one end, and each whole-number control at every step
+        base = {c['as']: self.known[c['as']] for c in self.controls}; out = [dict(base)]
+        if self.live:
+            out += [{c['as']: c[k] for c in self.controls} for k in ('min', 'max')]
+            for c in self.controls:
+                if all(isinstance(c[k], int) for k in ('default', 'min', 'max')) and c['max'] - c['min'] <= 100: out += [{**base, c['as']: i} for i in range(c['min'], c['max'] + 1)]
+        for known in out:
+            known |= self.fixed_numbers
+            for k, v in self.r.get('worked_out', {}).items(): known[k] = work_out(v[1:], known) if is_formula(v) else v
+        return out
+
+    def menu(self, q, v, where):   # the word a menu formula picks. Blender quietly uses the first word if the number isn't one of the menu's own
+        words = {e.value: e.identifier for e in q.bl_rna.properties['value'].enum_items}
+        for known in self.all_tries:
+            x = work_out(v[1:], known)
+            if x not in words: stop(f'{where} is "{v}", which can give {x:g}. This menu only has ' + ', '.join(f'{k} {w}' for k, w in words.items()))
+        return words[self.number(v)]
+
     def number(self, v): return work_out(v[1:], self.known) if is_formula(v) else v
 
     def drive(self, owner, path, index, formula):
@@ -127,7 +146,8 @@ class Assembly:
             elif isinstance(v, dict): q.value = self.thing(v)
             elif is_formula(v):
                 x = self.number(v)
-                if s.socket_type != 'NodeSocketMenu': q.value = bool(x) if s.socket_type == 'NodeSocketBool' else int(round(x)) if s.socket_type == 'NodeSocketInt' else float(x)
+                if s.socket_type == 'NodeSocketMenu': q.value = self.menu(q, v, f'{o.name}, {g.name}: {n}')
+                else: q.value = bool(x) if s.socket_type == 'NodeSocketBool' else int(round(x)) if s.socket_type == 'NodeSocketInt' else float(x)
                 if self.live: self.drive(o, f'modifiers["{md.name}"].properties.inputs.{s.identifier}.value', -1, v[1:])
             else: q.value = v
         for s in ids.values():

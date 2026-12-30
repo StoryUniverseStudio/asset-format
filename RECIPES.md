@@ -101,6 +101,8 @@ A recipe sits in its repository with the name of the asset, such as `dorm-desk/D
 
 A setting can be a number, a menu word, a formula, or something in the recipe: `{"piece": name}`, `{"collection": name}`, `{"curve": name}`, `{"material": name}` or `{"assembly": "itself"}`. A material can depend on a control: `{"choose": "=T", "from": ["Oak", "Maple"]}`, where 0 picks the first.
 
+**A formula can pick from a menu,** but it has to give Blender's own number for the word, and those usually start at 2. Detail is often 2 for Hero, 3 for Standard and 4 for Background. The compiler stops if any setting could give a number the menu doesn't have, and lists the ones it does. If the choice never changes, write the word instead.
+
 Give `Detail` only to a piece that must never be finer than that, such as a board under a floor. Every other piece gets the level being built.
 
 ### Lines
