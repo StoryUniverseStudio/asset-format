@@ -1,0 +1,315 @@
+"""Turns a recipe into Blender files. This is the only program that builds assemblies: a recipe is data and holds no code.
+
+    blender -b --factory-startup --python-exit-code 1 -P compile.py -- RECIPE.json [--library FOLDER] [--out FOLDER] [--make adjustable] [--make "Name:Hero"] ...
+
+--library is where the repositories sit side by side: without it, the folder above the recipe's own. --out is where the files go: without it, beside the recipe.
+Without --make, it makes the adjustable file and every ready-made one. RECIPES.md describes recipes.
+"""
+import json, os, sys
+import bmesh, bpy
+import numpy as np
+from mathutils import Matrix, Vector
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import recipe as recipes
+from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
+
+VERSION = '1.4.0'   # the same as the asset-format release it comes in
+LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
+UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
+
+
+def stop(text): raise Wrong(text)
+
+
+def safe(where):
+    if not inside(where): stop(f'{where} is outside the library')
+    return where
+
+
+def renamed(n, old, new): return new if n == old else f'{new}, {n.removeprefix(old + ", ")}'
+
+
+class Assembly:
+    """One recipe, being built. With `level` None it's adjustable, and formulas become drivers."""
+    def __init__(self, recipe, library, title=None, level=None, settings=None, swap=None, inside=None, called=None):
+        self.swap = swap or {}; self.inside, self.called = inside, called or recipe['name']; self.fixed = {}; self.parts_of = []; self.r, self.library, self.level, self.live = recipe, library, level, level is None; self.name = recipe['name']; self.title = title or self.name
+        self.controls = recipe.get('controls', []); names = {c['name'] for c in self.controls}; lost = set(settings or {}) - names
+        if lost: stop(f'{self.title} sets {sorted(lost)}, which it does not have')
+        given = dict(settings or {})
+        if level and 'Detail' in names: given['Detail'] = LEVELS[level]
+        self.known = {c['as']: given.get(c['name'], c['default']) for c in self.controls}
+        self.loaded = inside.loaded if inside else {}; self.fixed_numbers = {k: self.stored(k, v) for k, v in recipe.get('read', {}).items()}; self.known |= self.fixed_numbers
+        for k, v in recipe.get('worked_out', {}).items(): self.known[k] = self.number(v)
+        self.pieces = {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
+
+    # -- values
+    def number(self, v): return work_out(v[1:], self.known) if is_formula(v) else v
+
+    def drive(self, owner, path, index, formula):
+        d = (owner.driver_add(path, index) if index >= 0 else owner.driver_add(path)).driver; d.type = 'SCRIPTED'
+        if len(formula) > 255: stop(f'this formula is too long for Blender, so move some of it to worked_out: {formula[:80]}...')
+        for n in sorted(names_in(formula)):
+            v = d.variables.new(); v.name = n; mine = {c['as']: c['name'] for c in self.controls} | {'VIS': 'Shown'}
+            v.targets[0].id, v.targets[0].data_path = (self.root, f'["{mine[n]}"]') if n in mine else (self.workings, f'["{n}"]')
+        d.expression = formula
+
+    def put(self, owner, path, index, v):   # sets one number, and ties it to the controls if it's a formula
+        x = self.number(v); at = getattr(owner, path)
+        if index >= 0: at[index] = x
+        else: setattr(owner, path, x)
+        if self.live and is_formula(v): self.drive(owner, path, index, v[1:])
+
+    # -- things from other files
+    def load(self, where, kind, name):
+        path = os.path.join(self.library, safe(where))
+        path += '.blend'
+        if (path, kind, name) not in self.loaded:
+            if not os.path.exists(path): stop(f'missing {where}.blend. Get it with asset_tool.py fetch')
+            with bpy.data.libraries.load(path, link=True) as (src, dst):
+                if name not in getattr(src, kind): stop(f'{where}.blend has no {name}')
+                setattr(dst, kind, [name])
+            self.loaded[path, kind, name] = getattr(dst, kind)[0]
+        return self.loaded[path, kind, name]
+
+    def stored(self, name, how):   # a number that a part's own file carries
+        o = self.load(how['from'], 'objects', how['object']); v = o.get(how['property'])
+        if v is None: stop(f'{name}: {how["object"]} has no property called {how["property"]}')
+        if 'index' in how:
+            if not hasattr(v, '__len__') or how['index'] >= len(v): stop(f'{name}: {how["property"]} has no number {how["index"]}')
+            v = v[how['index']]
+        if isinstance(v, bool) or not isinstance(v, (int, float)): stop(f'{name}: {how["property"]} is not a number')
+        return v
+
+    def part(self, name):
+        if name not in self.r['parts']: stop(f'{name} is not in parts')
+        return self.load(self.r['parts'][name], 'node_groups', name)
+
+    def material(self, name):   # a ready-made version can swap some materials for others
+        name = self.swap.get(name, name)
+        if name not in self.r['materials']: stop(f'{name} is not in materials')
+        safe(self.r['materials'][name]); return self.load(recipes.material_file(self.library, self.r['materials'][name], self.level).relative_to(self.library).as_posix()[:-6], 'materials', name)
+
+    def thing(self, v):   # what a setting refers to
+        (kind, name), = v.items()
+        if kind == 'material': return self.material(name)
+        if kind == 'collection': return self.cols[name]
+        if kind == 'piece': return self.pieces[name]
+        if kind == 'assembly': return self.root
+        if kind == 'curve': return self.curves[name]
+        stop(f'nothing is called {kind}')
+
+    # -- building
+    def named(self, p):   # a piece's full name. Inside another assembly, it starts with the name it has there
+        n = self.r.get('prefix', f'{self.name}, ') + p['name']; return p.get('full_name', n) if not self.inside else renamed(n, self.name, self.called)
+
+    def collection(self, name, parent):
+        c = bpy.data.collections.new(name); parent.children.link(c); return c
+
+    def empty(self, name, col, size=.1):
+        o = bpy.data.objects.new(name, None); o.empty_display_size = size; col.objects.link(o); return o
+
+    def place_it(self, o, p):   # `at` is a point, and x and y are which way its own X and Y point. Or `turn`, angles round X, Y and Z
+        if 'turn' in p:
+            for i, v in enumerate(p['turn']): self.put(o, 'rotation_euler', i, v)
+        else: x, y = Vector(p.get('x', (1, 0, 0))), Vector(p.get('y', (0, 1, 0))); o.rotation_euler = Matrix((x, y, x.cross(y))).transposed().to_euler()
+        for i, v in enumerate(p.get('at', (0, 0, 0))): self.put(o, 'location', i, v)
+        for i, v in enumerate(p.get('scale', ())): self.put(o, 'scale', i, v)
+
+    def modifier(self, o, part, settings, materials=None):
+        g = self.part(part) if isinstance(part, str) else part; md = o.modifiers.new(g.name, 'NODES'); md.node_group = g; ids = {s.name: s for s in g.interface.items_tree if s.item_type == 'SOCKET' and s.in_out == 'INPUT'}
+        todo = dict(settings)
+        if 'Detail' in ids and (self.level or 'Detail' not in todo): todo['Detail'] = max(self.level or 'Standard', todo.get('Detail'), key=lambda l: list(LEVELS).index(l) if l in LEVELS else -1)   # a piece that names its own detail, such as a board under a floor, is never made finer than that
+        for n, m in (materials or {}).items(): todo[n] = self.choice(m) if 'choose' in m else {'material': m}
+        for n, v in todo.items():
+            if n not in ids: stop(f'{g.name} has no setting called {n}')
+            s = ids[n]; q = getattr(md.properties.inputs, s.identifier)
+            if isinstance(v, bpy.types.ID): q.value = v
+            elif isinstance(v, dict): q.value = self.thing(v)
+            elif is_formula(v):
+                x = self.number(v)
+                if s.socket_type != 'NodeSocketMenu': q.value = bool(x) if s.socket_type == 'NodeSocketBool' else int(round(x)) if s.socket_type == 'NodeSocketInt' else float(x)
+                if self.live: self.drive(o, f'modifiers["{md.name}"].properties.inputs.{s.identifier}.value', -1, v[1:])
+            else: q.value = v
+        for s in ids.values():
+            if s.socket_type == 'NodeSocketMaterial' and getattr(md.properties.inputs, s.identifier).value is None: stop(f'{o.name}: nothing says which material {g.name} uses for {s.name}')
+        return md
+
+    def choice(self, c):   # a stand-in, which the Material choices group swaps for whichever one is chosen
+        k = (c['choose'], tuple(c['from']))
+        if k not in self.recipes: self.recipes[k] = bpy.data.materials.new(f'{c["from"][0]} (chosen by a setting)')
+        return self.recipes[k]
+
+    def choices(self):
+        g = bpy.data.node_groups.new(f'{self.name} material choices', 'GeometryNodeTree'); g.is_modifier = True; link = g.links.new; sockets = {}
+        for way in ('OUTPUT', 'INPUT'): g.interface.new_socket('Geometry', in_out=way, socket_type='NodeSocketGeometry')
+        for f in dict.fromkeys(k[0] for k in self.recipes): sockets[f] = f'Choice {len(sockets) + 1}'; g.interface.new_socket(sockets[f], in_out='INPUT', socket_type='NodeSocketInt')
+        start, end = g.nodes.new('NodeGroupInput'), g.nodes.new('NodeGroupOutput'); start.location = (-400, 0); geo = start.outputs['Geometry']
+        for i, ((f, names), stand_in) in enumerate(self.recipes.items()):
+            n = g.nodes.new('GeometryNodeIndexSwitch'); n.data_type = 'MATERIAL'; [n.index_switch_items.new() for _ in names[2:]]; link(start.outputs[sockets[f]], n.inputs[0]); n.location = (i * 260, -300)
+            for j, m in enumerate(names): n.inputs[j + 1].default_value = self.material(m)
+            r = g.nodes.new('GeometryNodeReplaceMaterial'); r.location = (i * 260 + 130, 0); link(geo, r.inputs['Geometry']); r.inputs['Old'].default_value = stand_in; link(n.outputs[0], r.inputs['New']); geo = r.outputs[0]
+        end.location = (len(self.recipes) * 260 + 200, 0); link(geo, end.inputs[0]); return g, {s: f for f, s in sockets.items()}
+
+    def line(self, name, c):   # a curved line. Each point is a place and its two handles, or only a place where the line is straight
+        d = bpy.data.curves.new(name, 'CURVE'); d.dimensions = '3D'; d.resolution_u = c.get('resolution', 12); curved = isinstance(c['points'][0][0], list); soft = c.get('smooth', False); s = d.splines.new('BEZIER' if curved else 'NURBS' if soft else 'POLY'); points = s.bezier_points if curved else s.points; points.add(len(c['points']) - 1); s.use_cyclic_u = c.get('closed', False)
+        if soft:
+            s.order_u = 4; s.use_endpoint_u = not s.use_cyclic_u   # it starts and ends exactly on its first and last points
+            for q in points: q.co[3] = 1
+        for i, (p, point) in enumerate(zip(points, c['points'])):
+            if curved: p.handle_left_type = p.handle_right_type = 'FREE'
+            for part, xyz in zip(('co', 'handle_left', 'handle_right'), point if curved else [point]):
+                for a, v in enumerate(xyz):
+                    getattr(p, part)[a] = self.number(v)
+                    if self.live and is_formula(v): self.drive(d, f'splines[0].{"bezier_points" if curved else "points"}[{i}].{part}', a, v[1:])
+        return d
+
+    # -- an assembly inside this one
+    def put_assembly(self, scene, p):
+        safe(p['from']); called = renamed(self.r.get('prefix', f'{self.name}, ') + p['name'], self.name, self.called) if self.inside else self.r.get('prefix', f'{self.name}, ') + p['name']; holder = self.places[p['on']] if 'on' in p else self.root
+        file = recipes.child(p['from'], self.library, BESIDE)   # in its own repository, or beside this recipe
+        if not file: stop(f'missing the recipe {p["from"]}.json')
+        recipe = recipes.load(file, self.library, [(p['name'], self.level, self.swap)]); lost = set(p.get('settings', {})) - {c['name'] for c in recipe.get('controls', [])}
+        if lost: stop(f'{p["name"]} sets {sorted(lost)}, which {recipe["name"]} does not have')
+        if self.level:   # fixed shapes, straight from its recipe
+            a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called).build(scene); a.path = p['from']; self.parts_of.append(a); a.root.parent = holder; self.place_it(a.root, p); return
+        first = self.load(p['from'], 'collections', recipe['name']); view = bpy.context.view_layer; had = set(bpy.data.collections); scene.collection.children.link(first); first.override_hierarchy_create(scene, view, do_fully_editable=True)
+        new = next(c for c in bpy.data.collections if c not in had and c.override_library and c.override_library.reference == first)
+        for up in [scene.collection, *(c for c in bpy.data.collections if not c.library)]: [up.children.unlink(c) for c in list(up.children) if c in (first, new)]
+        self.top.children.link(new); new.name = called; objects = {o.override_library.reference: o for o in new.all_objects}; [setattr(o, 'name', renamed(old.name, recipe['name'], called)) for old, o in objects.items()]
+        root = next(o for old, o in objects.items() if not old.parent and 'Shown' in old.keys()); root.parent = holder; self.place_it(root, p)
+        for k, v in p.get('settings', {}).items():
+            root[k] = self.number(v)
+            if is_formula(v): self.drive(root, f'["{k}"]', -1, v[1:])
+        shown = p.get('show', 1); self.drive(root, '["Shown"]', -1, 'VIS' if shown == 1 else f'({shown[1:] if is_formula(shown) else shown})*VIS')
+
+    def build(self, scene):
+        r = self.r; self.top = self.collection(self.called if self.inside else self.title, self.inside.top if self.inside else scene.collection); self.root = self.empty(self.called, self.top, r.get('size', .1))
+        out = {c['name'] for c in r.get('collections', []) if c.get('loose')} if self.inside else set()   # loose things, such as a key, are left out when this is part of something else
+        todo = [p for p in r.get('pieces', []) if (self.live or self.number(p.get('show', 1))) and p.get('collection') not in out]
+        if self.live:
+            for c in [*self.controls, {'name': 'Shown', 'default': 1, 'min': 0, 'max': 1, 'about': '0 hides all of it'}]:
+                n = c['name']; self.root[n] = c['default']; self.root.id_properties_ui(n).update(min=c['min'], max=c['max'], soft_min=c['min'], soft_max=c['max'], default=c['default'], description='. '.join(q for q in (c.get('group'), c.get('about')) if q), **({'subtype': UNITS[c.get('unit')]} if isinstance(c['default'], float) else {}))
+                self.root.property_overridable_library_set(f'["{n}"]', True)   # so changes are kept where this is linked
+            if r.get('worked_out') or self.fixed_numbers:
+                self.workings = w = self.empty(f'{self.name}, workings', self.top, .01); w.parent = self.root; w.hide_set(True)
+                for n in [*self.fixed_numbers, *r.get('worked_out', {})]: w[n] = float(self.known[n])
+                for n, v in r.get('worked_out', {}).items():
+                    if is_formula(v): self.drive(w, f'["{n}"]', -1, v[1:])
+        loose = set()
+        for c in [c for c in r.get('collections', []) if c['name'] not in out]: self.cols[c['name']] = self.collection(c['name'], scene.collection if c.get('loose') else self.top); loose |= {c['name']} if c.get('loose') else set()
+        for n, c in r.get('curves', {}).items():
+            if 'from' in c: o = self.load(c['from'], 'objects', n); self.curves[n] = o; continue
+            o = self.curves[n] = bpy.data.objects.new(n, self.line(n, c)); self.top.objects.link(o); o.parent = self.root; o.hide_render = True; o.hide_set(True)
+        for p in r.get('places', []):   # empties that carry pieces which move together
+            o = self.places[p['name']] = self.empty(self.named(p), self.top, .05); o.parent = self.places[p['on']] if 'on' in p else self.root; self.place_it(o, p)
+        for p in r.get('assemblies', []):
+            if self.live or self.number(p.get('show', 1)): self.put_assembly(scene, p)
+        for p in todo:
+            n = self.named(p); o = self.pieces[p['name']] = bpy.data.objects.new(n, self.line(n, p['path']) if 'path' in p else self.load(p['mesh']['from'], 'objects', p['mesh']['object']).data if 'mesh' in p else bpy.data.meshes.new(n)); (self.cols[p['collection']] if 'collection' in p else self.top).objects.link(o)
+            if p.get('collection') not in loose: o.parent = self.places[p['on']] if 'on' in p else self.root
+            self.place_it(o, p)
+        for p in todo:
+            o = self.pieces[p['name']]; self.modifier(o, p['part'], p.get('settings', {}), p.get('materials'))
+            for k, v in p.get('properties', {}).items():   # for its material to read
+                o[k] = float(self.number(v))
+                if self.live: o.property_overridable_library_set(f'["{k}"]', True)
+                if self.live and is_formula(v): self.drive(o, f'["{k}"]', -1, v[1:])
+            for q in p.get('then', []):
+                if self.level and (self.level not in q.get('levels', LEVELS) or not self.number(q.get('show', 1))): continue
+                if 'cut' in q:
+                    if q['cut'] not in self.pieces: continue
+                    md = o.modifiers.new(q['cut'], 'BOOLEAN'); md.object = self.pieces[q['cut']]; md.solver = 'EXACT'; md.material_mode = 'TRANSFER'
+                else: md = self.modifier(o, q['part'], q.get('settings', {}))
+                if self.live and is_formula(q.get('show')): [self.drive(o, f'modifiers["{md.name}"].{a}', -1, q['show'][1:]) for a in ('show_viewport', 'show_render')]
+            if p.get('cutter'): o.hide_render = True; o.display_type = 'WIRE'; o.hide_set(True)
+            elif self.live and p.get('collection') not in loose:
+                shown = p.get('show', 1); f = '1-VIS' if shown == 1 else f'1-({shown[1:] if is_formula(shown) else shown})*VIS'; [self.drive(o, a, -1, f) for a in ('hide_render', 'hide_viewport')]
+        if self.recipes:
+            g, settings = self.choices()
+            for p in todo:
+                if any('choose' in m for m in p.get('materials', {}).values()): self.modifier(self.pieces[p['name']], g, settings)
+        if not self.inside: self.top.asset_mark(); [self.cols[n].asset_mark() for n in loose]; bpy.context.view_layer.update()
+        return self
+
+    # -- ready-made: fixed shapes, with nothing left to work out
+    def shape(self, o):
+        dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg); me.name = o.name; return me
+
+    def check(self, name, me):
+        bm = bmesh.new(); bm.from_mesh(me); gaps = sum(len(e.link_faces) != 2 for e in bm.edges); size = bm.calc_volume(signed=True); bm.free()
+        if not len(me.polygons) or not me['open'] and (gaps or size <= 0): stop(f'{name} is not a closed surface at {self.level}: {gaps} gaps')
+        i = np.empty(len(me.polygons), 'i'); me.polygons.foreach_get('material_index', i); used = sorted(set(i.tolist()))
+        if any(k >= len(me.materials) or not me.materials[k] for k in used): stop(f'{name} has faces with no material')
+        keep = list(dict.fromkeys(me.materials[k] for k in used)); to = np.zeros(max(used) + 1, 'i'); to[used] = [keep.index(me.materials[k]) for k in used]; me.materials.clear(); [me.materials.append(m) for m in keep]; me.polygons.foreach_set('material_index', to[i]); return me
+
+    def freeze(self):
+        seen = self.inside.fixed if self.inside else self.fixed; me_too = json.dumps([getattr(self, 'path', ''), self.known], sort_keys=True); twin = seen.get(me_too); mine = {}   # the same assembly with the same settings has the same shapes
+        for a in self.parts_of: a.fixed = seen; a.freeze()
+        made, swaps, halves = {}, [], []
+        for p in [p for p in self.r.get('pieces', []) if p['name'] in self.pieces and not p.get('cutter')]:
+            o = self.pieces[p['name']]; same = json.dumps([p['part'], {k: self.number(v) if not isinstance(v, dict) else v for k, v in p.get('settings', {}).items()}, p.get('materials'), p.get('path'), p.get('mesh'), p.get('open')], sort_keys=True) if not p.get('then') and not p.get('splits') else p['name']
+            if twin and p['name'] in twin:
+                me, half = twin[p['name']]; swaps.append((o, me)); halves += [(o, p, half)] if half else []; continue
+            if same not in made:
+                me = self.shape(o); me['open'] = int(p.get('open', False))
+                if 'splits' in p: halves.append((o, p, self.split(o, me, p['splits'])))
+                made[same] = self.check(p['name'], me)
+            swaps.append((o, made[same])); mine[p['name']] = made[same], halves[-1][2] if halves and halves[-1][0] == o else None
+        seen.setdefault(me_too, mine)
+        for i, (o, me) in enumerate(swaps):
+            old = o.data; o.modifiers.clear()
+            if o.type == 'MESH':
+                o.data = me
+                if not old.library: bpy.data.meshes.remove(old)
+                continue
+            n = bpy.data.objects.new('new', me); [n.__setitem__(k, o[k]) for k in o.keys()]; o.users_collection[0].objects.link(n); n.parent = o.parent; n.matrix_basis = o.matrix_basis.copy(); name = o.name; self.pieces = {k: n if v == o else v for k, v in self.pieces.items()}; bpy.data.objects.remove(o); bpy.data.curves.remove(old); n.name = name   # a line can't hold a finished shape
+        for o, p, me in halves:
+            holder = self.places[p['splits']['on']]; n = bpy.data.objects.new(f'{o.name}, {p["splits"]["name"]}', self.check(p['name'], me) if not me.get('checked') else me); [n.__setitem__(k, o[k]) for k in o.keys()]; me['checked'] = 1; o.users_collection[0].objects.link(n); n.parent = holder; n.matrix_local = holder.matrix_world.inverted() @ o.matrix_world
+        for p in self.r.get('pieces', []):
+            if p.get('cutter') and p['name'] in self.pieces: bpy.data.objects.remove(self.pieces[p['name']])
+        for o in self.curves.values():
+            if not o.library: bpy.data.objects.remove(o)
+        if not self.inside: [bpy.data.node_groups.remove(n) for n in list(bpy.data.node_groups) if not n.library]
+
+    def split(self, o, me, how):   # leaves the points that stay still, and returns the ones that move with a setting
+        md = o.modifiers[0]; s = next(s for s in md.node_group.interface.items_tree if s.item_type == 'SOCKET' and s.name == how['setting']); q = getattr(md.properties.inputs, s.identifier); was = q.value; q.value = was + .5; o.update_tag(); bpy.context.view_layer.update(); moved = self.shape(o); q.value = was; o.update_tag(); bpy.context.view_layer.update()
+        goes = [(a.co - b.co).length > 1e-6 for a, b in zip(me.vertices, moved.vertices)]; bpy.data.meshes.remove(moved); other = me.copy()
+        for m, keep in ((me, False), (other, True)): bm = bmesh.new(); bm.from_mesh(m); bm.verts.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[v for v, g in zip(bm.verts, goes) if g != keep], context='VERTS'); bm.to_mesh(m); bm.free()
+        return other
+
+
+BESIDE = ''   # the folder of the recipe being built
+
+
+def make(recipe, library, out, title=None, level=None, settings=None, swap=None):
+    bpy.ops.wm.read_factory_settings(use_empty=True); s = bpy.context.scene; s.unit_settings.system = 'METRIC'; a = Assembly(recipe, library, title, level, settings, swap).build(s)
+    if level:
+        a.freeze()
+        for m in bpy.data.meshes:
+            for k in ('checked', 'open'):
+                if k in m and not m.library: del m[k]
+    else:
+        wrong = [(o.name, f.data_path) for o in bpy.data.objects if not o.library and o.animation_data for f in o.animation_data.drivers if not f.driver.is_valid or not f.driver.is_simple_expression]
+        if wrong: stop(f'these formulas do not work as drivers: {wrong[:4]}')
+    bpy.data.orphans_purge(do_recursive=True); [bpy.data.libraries.remove(x) for x in list(bpy.data.libraries) if not x.users_id]
+    name = f'{title} - {level}' if level else recipe['name']; bpy.context.preferences.filepaths.save_version = 0; os.makedirs(out, exist_ok=True); bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, name + '.blend'), compress=True, relative_remap=True)
+    print('MADE', name, len(a.pieces), 'pieces,', len({o.data.name for o in bpy.data.objects if o.type == 'MESH' and not o.library}), 'shapes')
+
+
+def main():
+    global BESIDE
+    import argparse
+    p = argparse.ArgumentParser(prog='compile.py'); p.add_argument('recipe'); p.add_argument('--library'); p.add_argument('--out'); p.add_argument('--make', action='append')
+    k = p.parse_args(sys.argv[sys.argv.index('--') + 1:]); BESIDE = os.path.dirname(os.path.abspath(k.recipe)); library = os.path.abspath(k.library or os.path.dirname(BESIDE)); out = os.path.abspath(k.out or BESIDE)
+    print('compile.py', VERSION)
+    recipe = recipes.load(k.recipe, library, recipes.pick(recipes.read(k.recipe), k.make)); ready = {q['name']: q for q in recipe.get('ready_made', [])}
+    for job in k.make or ['adjustable', *(f'{n}:{l}' for n, q in ready.items() for l in q.get('levels', LEVELS))]:
+        if job == 'adjustable': make(recipe, library, out); continue
+        n, _, l = job.rpartition(':')
+        if n not in ready or l not in LEVELS: stop(f'there is no ready-made {job}')
+        make(recipe, library, out, n, l, ready[n].get('settings'), ready[n].get('swap_materials'))
+
+
+if __name__ == '__main__':
+    try: main()
+    except Wrong as e: raise SystemExit(f'Recipe error: {e}')

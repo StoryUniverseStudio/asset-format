@@ -14,10 +14,11 @@ from pathlib import Path
 
 SCHEMA = json.loads((Path(__file__).resolve().parent / 'asset.schema.json').read_text())
 
-def problems(value, rule=SCHEMA, at='asset.json'):
-    """The parts of JSON Schema that asset.schema.json uses, so nothing needs installing."""
-    if '$ref' in rule: rule = {**SCHEMA['$defs'][rule['$ref'].rsplit('/', 1)[1]], **{k: v for k, v in rule.items() if k != '$ref'}}
-    kind = {'object': dict, 'array': list, 'string': str, 'integer': int, 'number': (int, float)}.get(rule.get('type'))
+def problems(value, rule=SCHEMA, at='asset.json', defs=None):
+    """The parts of JSON Schema that asset.schema.json and recipe.schema.json use, so nothing needs installing."""
+    defs = defs or rule.get('$defs') or SCHEMA['$defs']
+    if '$ref' in rule: rule = {**defs[rule['$ref'].rsplit('/', 1)[1]], **{k: v for k, v in rule.items() if k != '$ref'}}
+    kind = {'object': dict, 'array': list, 'string': str, 'integer': int, 'number': (int, float), 'boolean': bool}.get(rule.get('type'))
     if kind and (not isinstance(value, kind) or kind in (int, (int, float)) and isinstance(value, bool)): return [f"{at} should be {'an' if rule['type'][0] in 'aio' else 'a'} {rule['type']}"]
     out = []
     if 'const' in rule and (value != rule['const'] or isinstance(value, bool)): out.append(f"{at} should be {rule['const']!r}")
@@ -30,15 +31,15 @@ def problems(value, rule=SCHEMA, at='asset.json'):
         if len(value) < rule.get('minItems', 0): out.append(f'{at} is empty')
         if len(value) > rule.get('maxItems', len(value)): out.append(f'{at} has too many entries')
         if rule.get('uniqueItems') and any(v in value[:i] for i, v in enumerate(value)): out.append(f'{at} has the same thing twice')
-        for i, v in enumerate(value): out += problems(v, rule.get('items', {}), f'{at}[{i}]')
+        for i, v in enumerate(value): out += problems(v, rule.get('items', {}), f'{at}[{i}]', defs)
     if isinstance(value, dict):
         out += [f'{at} has no {k}' for k in rule.get('required', []) if k not in value]
         for k, v in value.items():
             if 'propertyNames' in rule and not re.search(rule['propertyNames']['pattern'].replace('$', r'\Z'), k): out.append(f'{at} has a bad name: {k!r}'); continue
-            if k in rule.get('properties', {}): out += problems(v, rule['properties'][k], f'{at} {k}')
+            if k in rule.get('properties', {}): out += problems(v, rule['properties'][k], f'{at} {k}', defs)
             elif any(re.search(p, k) for p in rule.get('patternProperties', {})): pass
             elif rule.get('additionalProperties') is False: out.append(f'{at} has an unknown entry: {k}')
-            elif isinstance(rule.get('additionalProperties'), dict): out += problems(v, rule['additionalProperties'], f'{at} {k}')
+            elif isinstance(rule.get('additionalProperties'), dict): out += problems(v, rule['additionalProperties'], f'{at} {k}', defs)
     return out
 
 def once(pairs):
@@ -218,6 +219,15 @@ def shape(m):   # the same number for the same points with the same surface: its
         if key: v = np.empty(len(a.data) * n, 'f'); a.data.foreach_get(key, v); h.update(a.name.encode() + (np.round(v, 4) + 0.).tobytes())
     return h.hexdigest()
 
+def code():   # anything in the file that is a script, or needs one to be allowed
+    out = [f'holds a text block, {x.name}. Take it out, because it could be a script' for x in bpy.data.texts if not x.library]
+    trees = [*bpy.data.node_groups, *(x.node_tree for x in bpy.data.materials if x.node_tree)]
+    out += [f'has a script node in {t.name}' for t in trees if not t.library for n in t.nodes if n.bl_idname == 'ShaderNodeScript']
+    for kind in ('objects', 'meshes', 'curves', 'materials', 'node_groups', 'shape_keys', 'scenes', 'lights', 'cameras'):
+        for x in getattr(bpy.data, kind):
+            if not x.library and x.animation_data and any(c.driver.type == 'SCRIPTED' and not c.driver.is_simple_expression for c in x.animation_data.drivers): out.append(f'has a formula on {x.name} that needs Python to be allowed')
+    return out
+
 def shapes(): return {m.name: shape(m) for m in bpy.data.meshes if not m.library and len(m.vertices) > 8}
 
 seen = {}
@@ -266,7 +276,7 @@ for job in jobs:
         for x in offered(p): owners.setdefault(x, os.path.basename(p))
     copies, same = {}, {}; [part(p) for p in parts]
     for f in files:
-        openit(os.path.join(d, f)); level = os.path.splitext(f)[0].rsplit(' - ', 1)
+        openit(os.path.join(d, f)); [bad(f'{f} {x}') for x in code()]; level = os.path.splitext(f)[0].rsplit(' - ', 1)
         if len(level) == 2 and r['interface']:
             e = {'file': f, 'level': level[1]}
             if kind != 'material': e['items'] = [{'name': n, 'size': s} for n in sorted(offers[f]['collections'] or offers[f]['objects']) for s in [size(bpy.data.collections[n].all_objects if offers[f]['collections'] else [bpy.data.objects[n]])] if s]
@@ -289,6 +299,24 @@ json.dump(out, open(args[1], 'w'))
 def follows_links(data):
     """From format 1.3.0, an asset links to its parts instead of copying them, and describes itself."""
     m = re.search(r'/v(\d+)\.(\d+)\.\d+/asset\.schema\.json$', data.get('$schema', '')); return bool(m) and (int(m[1]), int(m[2])) >= (1, 3)
+
+def recipe_faults(r, data):
+    """What's wrong with an asset's recipes, and the repositories they use."""
+    import recipe
+    out, uses = [], {'asset-format'} if data.get('recipes') else set(); m = re.search(r'/v(\d+)\.(\d+)\.\d+/asset\.schema\.json$', data.get('$schema', ''))
+    if data.get('recipes') and m and (int(m[1]), int(m[2])) < (1, 4): out.append('it has recipes, so $schema should point to v1.4.0 or later')
+    for f in data.get('recipes', []):
+        try: d = recipe.read(r / f)
+        except (recipe.Wrong, OSError, ValueError) as e: out.append(f'{f}: {e}'); continue
+        wrong = recipe.faults(d, r.parent, r); out += [f'{f}: {w}' for w in wrong[:10]]
+        if wrong: continue
+        d = recipe.expand(d); froms = [*d.get('parts', {}).values(), *d.get('materials', {}).values(), *(c['from'] for c in [*d.get('curves', {}).values(), *d.get('read', {}).values(), *d.get('assemblies', []), *(p['mesh'] for p in d.get('pieces', []) if 'mesh' in p)] if 'from' in c)]
+        uses |= {w.split('/')[0] for w in froms} - {r.name}
+        offer = next((o for o in data.get('interface', {}).get('offers', []) if o['name'] == d['name'] and o['kind'] == 'collection'), None)
+        if not offer: out.append(f'{f}: no Blender file here offers {d["name"]}. Build its adjustable file'); continue
+        near = lambda s: {c['name']: tuple(round(float(c[k]), 4) for k in ('default', 'min', 'max')) for c in s if all(isinstance(c.get(k), (int, float)) for k in ('default', 'min', 'max'))}
+        if {k: v for k, v in near(offer.get('settings', [])).items() if k != 'Shown'} != near(d.get('controls', [])): out.append(f'{f}: its controls are not the ones in {offer["file"]}. Build that file again')
+    return out, uses
 
 def look(folders):
     """What each asset offers, and any copies of its parts that it holds. Returns None without Blender."""
@@ -381,10 +409,11 @@ def check(folders):
                 elif saw['interface'] and {k: v for k, v in told.items() if k != 'attachments'} != saw['interface']: bad.append('interface does not match the Blender files. Run asset_tool.py describe --write')
             # what the scripts mention
             code = '\n'.join(p.read_text(encoding='utf-8') for p in sorted((r / 'source').glob('*.py')) if not p.name.startswith('._')) if (r / 'source').is_dir() else ''
+            wrong, uses = recipe_faults(r, data); bad += wrong
             near = {p.name for p in r.parent.iterdir() if p.is_dir() and not p.name.startswith('.')} | set(short['build']); near.discard(r.name)
-            need = {n for n in near if re.search(rf"""['"]{re.escape(n)}['"/]""", code)}
-            bad += [f'scripts use {n}, but dependencies.build does not list it' for n in sorted(need - set(short['build']))]
-            bad += [f'dependencies.build lists {n}, but no script uses it' for n in sorted(set(short['build']) - need)]
+            need = {n for n in near if re.search(rf"""['"]{re.escape(n)}['"/]""", code)} | uses
+            bad += [f'{"scripts" if n not in uses else "recipes"} use {n}, but dependencies.build does not list it' for n in sorted(need - set(short['build']))]
+            bad += [f'dependencies.build lists {n}, but no script or recipe uses it' for n in sorted(set(short['build']) - need)]
             # the versions exist, and match what is beside it
             for n, v in sorted({**short['build'], **short['open']}.items()):
                 d = r.parent / n

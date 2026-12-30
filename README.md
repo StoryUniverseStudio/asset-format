@@ -2,6 +2,8 @@
 
 A small file, `asset.json`, that says what a 3D asset repository is and which other repositories it needs. There's also a tool that checks it and downloads what's missing.
 
+It also has **recipes:** a way to describe an assembly, such as a desk, as data. One shared program builds the Blender files from them, so an asset doesn't need its own scripts.
+
 It's made for the Blender assets by [StoryUniverseStudio](https://github.com/StoryUniverseStudio), but anyone can use it.
 
 ## Get an asset with everything it needs
@@ -62,6 +64,7 @@ This puts the repositories that Strongbox needs in folders beside it, at version
 | `thumbnail` | No | A small square picture, explained below. New in 1.2.0 |
 | `blender` | No | `tested` is the version it was made and tested in |
 | `dependencies` | No | `open` and `build`, explained below |
+| `recipes` | No | The recipes an assembly is built from, explained below. New in 1.4.0 |
 | `interface` | From 1.3.0 | What programs can use and change, explained below. New in 1.3.0 |
 | `release_files` | No | Files too big for git, explained below. New in 1.1.0 |
 | `sources` | No | Other people's work that is included, such as textures, with `title`, `url` and `license`, and optionally `author` and `download` |
@@ -72,7 +75,7 @@ The exact rules are in [asset.schema.json](asset.schema.json), a [JSON Schema](h
 ## Dependencies
 
 - **`open`** is needed to open the files properly. It's every repository that the Blender files link to.
-- **`build`** is only needed to rebuild the files from their scripts. Most people never need it.
+- **`build`** is only needed to rebuild the files from their recipes or scripts. Most people never need it.
 - **Something can be in both,** with the same version.
 - **The version is the one it was made and tested with.** Later versions with the same first number work too, so 1.4.0 can stand in for 1.0.0, but 2.0.0 can't.
 - **One version of each is used.** If two things ask for different ones, `fetch` gets the newest that was asked for. If their first numbers differ, it stops and tells you.
@@ -94,6 +97,26 @@ Each shape and material lives in one repository, and everything else links to it
 `check` tests this for assets that use version 1.3.0 or later of this format. It finds copied node groups, copied materials, and copied shapes in the Standard files. A copy that was changed or renamed is missed.
 
 **Because links follow the part,** a new version of a part changes everything that uses it. So within one first number, keep names, settings, slots, origins and the normal look the same, and add new settings switched off. Anything else needs a new first number, such as 2.0.0.
+
+## Recipes
+
+A recipe is one JSON file. It lists an assembly's settings, its parts, and where each piece goes. The rules are in [RECIPES.md](RECIPES.md).
+
+To build an asset from its recipe, get what it needs and run Blender:
+
+```
+python3 asset-format/asset_tool.py fetch dorm-desk --build
+blender -b --factory-startup --python-exit-code 1 -P asset-format/compile.py -- "dorm-desk/Dorm desk.json" --make adjustable
+```
+
+| Program | What it does |
+|---|---|
+| `compile.py` | Builds the adjustable file, or a ready-made version such as `--make "Dorm desk:Standard"`. Leave out `--make` for all of them. `--out FOLDER` puts them somewhere else |
+| `recipe.py check` | Says what's wrong with a recipe. Doesn't need Blender |
+| `recipe.py files` | Lists every file each version needs, with sizes and checksums |
+| `compare.py` | Compares two sets of Blender files, piece by piece |
+
+**You don't have to run any of this** to use an asset. The adjustable Blender file is already in its repository, with no scripts inside.
 
 ## Interface
 
@@ -185,6 +208,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.4.0:** adds recipes, with a compiler, a checker and a comparison tool. Adds `recipes` to `asset.json`, and a guide for AI agents that every asset can share. `check` now refuses Blender files that hold scripts
 - **1.3.1:** `check` no longer takes the same shape with different wear for a copy
 - **1.3.0:** adds `interface` and `describe`. Assets link to their parts instead of copying them, and `check` looks for copies. `fetch` picks versions that work together, where it used to need an exact match
 - **1.2.0:** adds `tags` and `thumbnail`

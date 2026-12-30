@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.3.0/asset.schema.json",
+  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.4.0/asset.schema.json",
   "title": "asset.json, format 1",
   "description": "What a 3D asset repository is, and which other repositories it needs.",
   "type": "object",
@@ -36,9 +36,10 @@
       "additionalProperties": false,
       "properties": {
         "open": { "$ref": "#/$defs/repositories", "description": "Needed beside this repository for its files to open properly." },
-        "build": { "$ref": "#/$defs/repositories", "description": "Needed beside this repository only to rebuild it from its scripts." }
+        "build": { "$ref": "#/$defs/repositories", "description": "Needed beside this repository only to rebuild it from its recipes or scripts." }
       }
     },
+    "recipes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.,()-]*\\.json$"}, "description": "The recipes this assembly is built from, as files in the top folder. asset-format/compile.py turns them into Blender files."},
     "interface": {
       "type": "object",
       "required": ["offers"],

@@ -1,0 +1,172 @@
+# Recipes and base models
+
+New in asset-format 1.4.0.
+
+Everything is one of two things:
+
+| | Base model or material | Assembly |
+|---|---|---|
+| Examples | A board, a hinge, an eye, a skin material | A desk, a head, a room |
+| What it is | One small Blender file, authored by hand or by script | One JSON recipe, and no code |
+| What its repository keeps | The Blender file, and any image maps | The recipe, and the adjustable Blender file made from it |
+| How it's changed | In the Blender file, or by its authoring script | By editing the recipe |
+| Ready-made versions | Generated | Generated |
+
+One shared program, `compile.py`, turns recipes into Blender files. It's the only program that builds assemblies. An asset never brings its own build script, and the people who use an asset never need to run its Python.
+
+**If you need something the compiler can't do, stop and ask for it to be added here.** Don't write a build script to get round it.
+
+## Base models
+
+A base model file holds the adjustable model and nothing generated from it.
+
+1. **One node group with the name of the model,** marked as an asset. Its inputs are the settings and the material slots. It must work on an empty mesh, unless rule 2 applies.
+2. **If it starts from a sculpted or imported mesh,** the file also holds one object that carries that mesh, marked as an asset. Fitted shapes, rest positions and masks are stored on the mesh as named attributes. The node group reads them by name. Don't use shape keys, because the node group can't mix them for each person separately. List the attributes in the asset's `AGENTS.md`.
+3. **`Detail` is a menu input with `Hero`, `Standard` and `Background`.** All three share the origin, size, material slots and names. Leave it out only if the model looks right at one level.
+4. **It never looks at other models.** If two parts must fit, such as an eye and its lids, both have the same setting and the assembly gives both the same value. An input that takes an object or collection is fine for effects that depend on contact, such as grime. The assembly fills it in.
+5. **It never says what it's made of.** It has material inputs, and the files hold plain placeholders.
+6. **Settings are plain numbers, whole numbers, on/off or menus,** in metres and radians, with limits and a description.
+7. **One thing to a file.** Something that could be replaced on its own, such as brows or teeth, is its own base model.
+8. **No scripts inside.** No text blocks, script nodes or drivers that need Python to be allowed. Driver formulas must be ones Blender calls simple.
+
+Python that makes a base model is an authoring tool. Keep it, but it isn't part of what people download or build.
+
+## Materials
+
+A material is a base model without a shape. It reads named attributes from the surface, such as `wear` or `cavity`. If one material has to look different on different objects, it reads **object properties** with an Attribute node set to Object. The recipe sets those properties on the piece, under `properties`.
+
+## Recipes
+
+A recipe sits in its repository with the name of the asset, such as `dorm-desk/Dorm desk.json`. One recipe makes one assembly.
+
+```json
+{
+  "recipe": 1,
+  "name": "Small shelf",
+  "controls": [
+    {"name": "Width", "as": "W", "default": 0.8, "min": 0.4, "max": 1.6, "unit": "m", "about": "Left to right"}
+  ],
+  "worked_out": {"inside": "=W-0.036"},
+  "parts": {"Sawn board": "sawn-board/Sawn board"},
+  "materials": {"Oak": "wood-oak/Oak wood", "Oak end grain": "wood-oak/Oak wood"},
+  "pieces": [
+    {"name": "top", "at": [0, 0, 0.5], "part": "Sawn board",
+     "settings": {"Length 1": "=W", "Width": 0.2, "Thickness": 0.018},
+     "materials": {"Wood": "Oak", "End grain": "Oak end grain"}},
+    {"repeat": {"count": 2}, "name": "peg {n}", "at": ["=({n}-1.5)*inside", 0, 0.4], "part": "Sawn board",
+     "settings": {"Length 1": 0.05, "Width": 0.02, "Thickness": 0.02, "Seed": "{n}"},
+     "materials": {"Wood": "Oak", "End grain": "Oak end grain"}}
+  ],
+  "ready_made": [{"name": "Small shelf"}, {"name": "Small shelf wide", "settings": {"Width": 1.2}}]
+}
+```
+
+| Entry | What it holds |
+|---|---|
+| `recipe` | Always 1 |
+| `name` | The asset's name. The file, the collection and the control object all use it |
+| `size` | How big the control object is drawn, in metres |
+| `controls` | The settings people change. `as` is the short name that formulas use. `unit` is `m`, `rad` or `share`. `group` is the heading it belongs under, such as Nose |
+| `read` | Numbers stored on a part, so they're never copied by hand. See [below](#numbers-stored-on-a-part) |
+| `worked_out` | Named formulas. Each can use the controls, the `read` numbers and the ones above it |
+| `parts` | Node groups by name, and the file each comes from, as `repository/File` without `.blend` |
+| `materials` | The same for materials |
+| `collections` | Groups of pieces. With `"loose": true` it sits beside the assembly, and is left out when the assembly is used inside another |
+| `curves` | Lines that parts follow. Either `points`, or `from` a file |
+| `places` | Empties that carry pieces which move together, such as a lid |
+| `assemblies` | Whole assemblies used inside this one |
+| `pieces` | Everything else. Each one becomes a separate object |
+| `ready_made` | The versions to generate as fixed shapes, with their `settings`, `levels` and `swap_materials` |
+
+### A piece
+
+| Entry | What it holds |
+|---|---|
+| `name` | Unique in the recipe. The object is called `<asset>, <name>` |
+| `part`, `settings`, `materials` | The node group, its inputs, and its material slots. Leave out settings that stay at the part's default |
+| `mesh` | A stored mesh to start from, as `{"from": "repository/File", "object": "Name"}`. It's linked, never copied |
+| `path` | A line to start from, for a part that follows one. See [Lines](#lines) |
+| `at` | Its origin |
+| `x`, `y` or `turn` | Which way its own X and Y point, or angles round X, Y and Z |
+| `scale` | Avoid it. Use the part's own size settings |
+| `on` | The place that carries it. Without it, the control object does |
+| `collection` | The group it's in |
+| `then` | What happens to it next, in order: another `part`, such as grime, or a `cut` by another piece |
+| `properties` | Numbers or formulas stored on the object for its material to read. Ready-made versions keep them |
+| `open` | True if the shape is meant to have open edges. Otherwise gaps stop the build |
+| `show` | A formula. 0 hides it |
+| `cutter` | True if it only cuts other pieces and is never seen |
+| `splits` | For ready-made versions of something that opens: which `setting` moves, the place it moves `on`, and the second half's `name` |
+
+A setting can be a number, a menu word, a formula, or something in the recipe: `{"piece": name}`, `{"collection": name}`, `{"curve": name}`, `{"material": name}` or `{"assembly": "itself"}`. A material can depend on a control: `{"choose": "=T", "from": ["Oak", "Maple"]}`, where 0 picks the first.
+
+Give `Detail` only to a piece that must never be finer than that, such as a board under a floor. Every other piece gets the level being built.
+
+### Lines
+
+`curves` and `path` hold `points`, and can add `resolution` and `closed`. There are three kinds:
+
+- **Straight between points:** each point is a place, such as `[0, 0.1, 0]`.
+- **Curved with handles:** each point is `[place, left handle, right handle]`, for exact outlines.
+- **Smooth:** each point is a place, and the line has `"smooth": true`. It rounds itself off like a rope or cable. It passes near its points, and touches only the first and last. It needs at least 4 points.
+
+Keep 9 figures in points that ropes and straps follow. Fewer can change how many rings they get.
+
+### An assembly inside an assembly
+
+```json
+{"name": "door", "from": "plank-door/Plank door", "at": ["=door_x", 0, 0], "settings": {"Width": "=E", "Open": "=A"}}
+```
+
+It's linked, and all of its controls can still be reached. `settings`, `show`, `on` and the position work as they do for a piece.
+
+### Repeats
+
+`repeat` makes several entries from one. It works in `pieces`, `places` and `assemblies`.
+
+- `{"count": 12}` makes 12. `{n}` is 1, 2, 3 and so on.
+- `{"each": ["x", "seed"], "rows": [[0.1, 4], [0.35, 9]]}` makes one for each row, for things that are placed one by one. `{n}` works here too.
+
+Text in braces is worked out first, anywhere in the entry, and can hold a sum: `"nail {n+1}"`. If the text is only the braces, the result is a number. The number of repeats can't change with a control. Give the most that could be needed, and hide the spare ones with `show`.
+
+In `worked_out`, write `"gap_{n}": {"repeat": {"count": 4}, "value": "=W/4*{n}"}`.
+
+### Formulas
+
+Text that starts with `=` is a formula. It can use `+ - * /`, brackets, `< > <= >= == !=`, `a if b else c`, and `sin cos tan asin acos atan atan2 sqrt floor ceil pow radians degrees abs min max`. It's never run as code.
+
+In the adjustable file, formulas become drivers. Blender allows 255 characters in each, so split long ones with `worked_out`.
+
+### Numbers stored on a part
+
+Some positions depend on a part's own shape, such as where the eyes sit in a face. The part's file carries those numbers as custom properties on its marked object, and its authoring script updates them. The recipe reads them:
+
+```json
+"read": {"eye_x": {"from": "some-head/Some head", "object": "Some head", "property": "Eye left", "index": 0}}
+```
+
+`eye_x` then works in any formula. `index` picks one number from a list. They're read when the recipe is compiled, so compile again after changing the part.
+
+## Names are a promise
+
+Projects save their changes against names. Within one first version number, keep the names of assets, pieces, controls, settings, slots, attributes and collections. Give every new control and setting a default that changes nothing.
+
+## What a version needs
+
+`python3 recipe.py files <recipe> --make "Dorm desk:Standard"` lists every file that version needs, with its release, size and SHA-256. Without `--make` it lists every version. Files and recipes are named from the library folder, such as `dorm-desk/Dorm desk.json`, and `build_first` uses the same names. `repositories` gives the commit each release is pinned to.
+
+Each version needs only its own material files: Standard uses the ` - 4K` file, Background the ` - 1K` file, and both use the full one if there's no smaller one. Checking, listing and building all follow the same rule.
+
+Use `--strict` before publishing. It stops unless every file is exactly what a tagged release holds.
+
+## In a repository
+
+- **The recipe goes in the top folder,** with the name of its assembly, such as `dorm-desk/Dorm desk.json`. The adjustable file, `Dorm desk.blend`, goes beside it.
+- **List it in `asset.json`:** `"recipes": ["Dorm desk.json"]`, with `$schema` pointing to v1.4.0 or later.
+- **`dependencies.build`** lists every repository the recipe names, and `StoryUniverseStudio/asset-format` at the version that built it.
+- **`asset_tool.py check`** checks the recipe, those lists, and that the adjustable file has the same controls.
+- **Two builds of the same recipe differ in their bytes,** because Blender saves them differently each time. Compare them with `compare.py`.
+
+## What has been tried
+
+48 assemblies have been built with it and compared with their older files, in Blender 5.3 on macOS. Other systems haven't been tried.

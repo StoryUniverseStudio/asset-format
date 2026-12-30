@@ -65,6 +65,16 @@ class Folders(unittest.TestCase):
     def test_unused_link(self): self.links.clear(); self.expect('no file uses it')
     def test_missing_file(self): self.links.append(str(self.top / 'box/gone.png')); self.expect('missing file, gone.png')
     def test_outside(self): self.links.append(sys.executable); self.expect('outside the asset folders')
+    def recipe(self, **change):
+        r = {'recipe': 1, 'name': 'Box', 'controls': [{'name': 'Width', 'as': 'W', 'default': 1.0, 'min': .5, 'max': 2.0}], 'parts': {'Nail': 'nail/nail'}, 'materials': {'Wood': 'wood/wood'}, 'pieces': [{'name': 'a', 'part': 'Nail', 'settings': {'Length': '=W'}, 'materials': {'Metal': 'Wood'}}], **change}
+        (self.top / 'box/Box.json').write_text(json.dumps(r)); return dict(recipes=['Box.json'], **{'$schema': 'https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.4.0/asset.schema.json'}, interface={'offers': [{'name': 'Box', 'kind': 'collection', 'file': 'Box.blend', 'settings': [{'name': 'Width', 'type': 'number', 'default': 1.0, 'min': .5, 'max': 2.0}]}]})
+    def recipe_faults(self, **change):
+        d = {**GOOD, **self.recipe(**change)}; return T.recipe_faults(self.top / 'box', d)
+    def test_recipe(self):
+        [(self.top / f'{n}/{n}.blend').write_text('x') for n in ('nail', 'wood')]; self.assertEqual(self.recipe_faults(), ([], {'nail', 'wood', 'asset-format'}))
+        self.assertIn('Build that file again', self.recipe_faults(controls=[{'name': 'Width', 'as': 'W', 'default': 1.0, 'min': .5, 'max': 3.0}])[0][0]); self.assertIn('no Blender file here offers', self.recipe_faults(name='Crate')[0][0]); self.assertIn('there is no', ' '.join(self.recipe_faults(parts={'Nail': 'nail/gone'})[0]))
+        self.assertIn('v1.4.0', T.recipe_faults(self.top / 'box', {**GOOD, **self.recipe(), '$schema': 'https://x/v1.3.0/asset.schema.json'})[0][0]); self.assertEqual(T.recipe_faults(self.top / 'box', GOOD), ([], set()))
+        for v in ([], ['../a.json'], ['a/b.json'], ['a.txt'], ['.a.json']): self.assertTrue(T.problems({**GOOD, 'recipes': v}), v)
     def test_unlisted_build(self): self.edit(version='1.0.1', dependencies={'open': GOOD['dependencies']['open'], 'build': {'someone/wood': '1.0.0'}}); self.expect('scripts use nail')
     def test_unused_build(self): self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {**GOOD['dependencies']['build'], 'someone/rope': '1.0.0'}}); self.expect('lists rope')
     def test_no_such_version(self): self.edit(version='1.0.1', dependencies={**GOOD['dependencies'], 'build': {'someone/wood': '1.0.0', 'someone/nail': '9.0.0'}}); self.expect('nail has no version 9.0.0')

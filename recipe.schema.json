@@ -1,0 +1,576 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "recipe",
+ "description": "How an assembly is put together. RECIPES.md explains it.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "recipe",
+  "name"
+ ],
+ "properties": {
+  "$schema": {
+   "type": "string",
+   "minLength": 1
+  },
+  "recipe": {
+   "const": 1
+  },
+  "name": {
+   "type": "string",
+   "minLength": 1
+  },
+  "size": {
+   "type": "number"
+  },
+  "prefix": {
+   "type": "string",
+   "description": "What piece names start with. Only for older assets"
+  },
+  "controls": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "as",
+     "default",
+     "min",
+     "max"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1
+     },
+     "as": {
+      "type": "string",
+      "minLength": 1
+     },
+     "default": {
+      "type": "number"
+     },
+     "min": {
+      "type": "number"
+     },
+     "max": {
+      "type": "number"
+     },
+     "unit": {
+      "enum": [
+       "m",
+       "rad",
+       "share"
+      ]
+     },
+     "about": {
+      "type": "string",
+      "minLength": 1
+     },
+     "group": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The panel or heading it belongs under, such as Nose"
+     }
+    }
+   }
+  },
+  "worked_out": {
+   "type": "object"
+  },
+  "parts": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "string",
+    "pattern": "^[A-Za-z0-9._-]+(/[^/\\\\:]+)+$",
+    "description": "repository/File, without .blend"
+   }
+  },
+  "materials": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "string",
+    "pattern": "^[A-Za-z0-9._-]+(/[^/\\\\:]+)+$",
+    "description": "repository/File, without .blend"
+   }
+  },
+  "collections": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1
+     },
+     "loose": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  "curves": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+     "from": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+(/[^/\\\\:]+)+$",
+      "description": "repository/File, without .blend"
+     },
+     "points": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+       "type": "array",
+       "minItems": 3,
+       "maxItems": 3
+      }
+     },
+     "resolution": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "closed": {
+      "type": "boolean"
+     },
+     "smooth": {
+      "type": "boolean",
+      "description": "True to round the line off between its points, like a rope. It passes near them, and starts and ends exactly on the first and last"
+     }
+    }
+   }
+  },
+  "places": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1
+     },
+     "repeat": {
+      "$ref": "#/$defs/repeat"
+     },
+     "at": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "description": "A number, or a formula: text that starts with ="
+      }
+     },
+     "turn": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "description": "A number, or a formula: text that starts with ="
+      }
+     },
+     "x": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "type": "number"
+      }
+     },
+     "y": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "type": "number"
+      }
+     },
+     "on": {
+      "type": "string",
+      "minLength": 1
+     }
+    }
+   }
+  },
+  "assemblies": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "from"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1
+     },
+     "repeat": {
+      "$ref": "#/$defs/repeat"
+     },
+     "at": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "description": "A number, or a formula: text that starts with ="
+      }
+     },
+     "turn": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "description": "A number, or a formula: text that starts with ="
+      }
+     },
+     "x": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "type": "number"
+      }
+     },
+     "y": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "type": "number"
+      }
+     },
+     "on": {
+      "type": "string",
+      "minLength": 1
+     },
+     "from": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+(/[^/\\\\:]+)+$",
+      "description": "repository/File, without .blend"
+     },
+     "settings": {
+      "type": "object",
+      "description": "Setting name to a number, a word, a formula, a list of numbers, or one thing in the recipe"
+     },
+     "show": {
+      "description": "A number, or a formula: text that starts with ="
+     }
+    }
+   }
+  },
+  "pieces": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "part"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1
+     },
+     "repeat": {
+      "$ref": "#/$defs/repeat"
+     },
+     "at": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "description": "A number, or a formula: text that starts with ="
+      }
+     },
+     "turn": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "description": "A number, or a formula: text that starts with ="
+      }
+     },
+     "x": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "type": "number"
+      }
+     },
+     "y": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "type": "number"
+      }
+     },
+     "on": {
+      "type": "string",
+      "minLength": 1
+     },
+     "full_name": {
+      "type": "string",
+      "minLength": 1
+     },
+     "part": {
+      "type": "string",
+      "minLength": 1
+     },
+     "settings": {
+      "type": "object",
+      "description": "Setting name to a number, a word, a formula, a list of numbers, or one thing in the recipe"
+     },
+     "materials": {
+      "type": "object"
+     },
+     "mesh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "from",
+       "object"
+      ],
+      "properties": {
+       "from": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]+(/[^/\\\\:]+)+$",
+        "description": "repository/File, without .blend"
+       },
+       "object": {
+        "type": "string",
+        "minLength": 1
+       }
+      }
+     },
+     "path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "points"
+      ],
+      "properties": {
+       "points": {
+        "type": "array",
+        "minItems": 2,
+        "items": {
+         "type": "array",
+         "minItems": 3,
+         "maxItems": 3
+        }
+       },
+       "resolution": {
+        "type": "integer",
+        "minimum": 1
+       },
+       "closed": {
+        "type": "boolean"
+       },
+       "smooth": {
+        "type": "boolean",
+        "description": "True to round the line off between its points, like a rope. It passes near them, and starts and ends exactly on the first and last"
+       }
+      }
+     },
+     "scale": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+       "description": "A number, or a formula: text that starts with ="
+      }
+     },
+     "collection": {
+      "type": "string",
+      "minLength": 1
+     },
+     "then": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [],
+       "properties": {
+        "part": {
+         "type": "string",
+         "minLength": 1
+        },
+        "cut": {
+         "type": "string",
+         "minLength": 1
+        },
+        "settings": {
+         "type": "object",
+         "description": "Setting name to a number, a word, a formula, a list of numbers, or one thing in the recipe"
+        },
+        "levels": {
+         "$ref": "#/$defs/levels"
+        },
+        "show": {
+         "description": "A number, or a formula: text that starts with ="
+        }
+       }
+      }
+     },
+     "properties": {
+      "type": "object"
+     },
+     "show": {
+      "description": "A number, or a formula: text that starts with ="
+     },
+     "cutter": {
+      "type": "boolean"
+     },
+     "open": {
+      "type": "boolean",
+      "description": "True if the shape is meant to have open edges, so ready-made versions are not checked for gaps"
+     },
+     "splits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "setting",
+       "on",
+       "name"
+      ],
+      "properties": {
+       "setting": {
+        "type": "string",
+        "minLength": 1
+       },
+       "on": {
+        "type": "string",
+        "minLength": 1
+       },
+       "name": {
+        "type": "string",
+        "minLength": 1
+       }
+      }
+     }
+    }
+   }
+  },
+  "ready_made": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1
+     },
+     "settings": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "number"
+      }
+     },
+     "levels": {
+      "$ref": "#/$defs/levels"
+     },
+     "swap_materials": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    }
+   }
+  },
+  "read": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "from",
+     "object",
+     "property"
+    ],
+    "properties": {
+     "from": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+(/[^/\\\\:]+)+$",
+      "description": "repository/File, without .blend"
+     },
+     "object": {
+      "type": "string",
+      "minLength": 1
+     },
+     "property": {
+      "type": "string",
+      "minLength": 1
+     },
+     "index": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   }
+  }
+ },
+ "$defs": {
+  "levels": {
+   "type": "array",
+   "minItems": 1,
+   "uniqueItems": true,
+   "items": {
+    "enum": [
+     "Hero",
+     "Standard",
+     "Background"
+    ]
+   }
+  },
+  "repeat": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [],
+   "properties": {
+    "count": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "each": {
+     "type": "array",
+     "minItems": 1,
+     "uniqueItems": true,
+     "items": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "rows": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "array",
+      "minItems": 1
+     }
+    }
+   }
+  }
+ }
+}
