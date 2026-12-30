@@ -370,7 +370,19 @@ def look(folders):
         script, ask, result = Path(d) / 'look.py', Path(d) / 'in.json', Path(d) / 'out.json'; script.write_text(LOOK); ask.write_text(json.dumps(jobs))
         done = subprocess.run([exe, '-b', '--factory-startup', '--python-exit-code', '1', '-P', str(script), '--', str(ask), str(result)], capture_output=True, text=True)
         if done.returncode or not result.exists(): sys.exit('Blender could not describe the files:\n' + done.stdout[-800:] + done.stderr[-800:])
-        return json.loads(result.read_text())
+        out = json.loads(result.read_text())
+    for r in folders: name_choices(r, read(r)[0], out[str(r)]['interface'])
+    return out
+
+def name_choices(r, data, interface):
+    """Blender only stores the number of a choice, so what each one means comes from the recipe."""
+    import recipe
+    for f in data.get('recipes', []):
+        try: d = recipe.read(r / f)
+        except (recipe.Wrong, OSError): continue   # check says what's wrong with it
+        named = {c['name']: ['Off', 'On'] if c.get('on_off') else [q['name'] for q in c['choices']] for c in d.get('controls', []) if c.get('on_off') or 'choices' in c}
+        for o in (interface or {}).get('offers', []):
+            if o['name'] == d.get('name') and o['kind'] == 'collection': o['settings'] = [{**{k: v for k, v in s.items() if k != 'description'}, 'choices': named[s['name']], **({'description': s['description']} if 'description' in s else {})} if s['name'] in named else s for s in o.get('settings', [])]
 
 def reachable(folder, data, build=False):
     """Every repository that comes with what it opens, or with what it is built from too. A linked part brings its own links with it."""

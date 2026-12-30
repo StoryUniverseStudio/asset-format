@@ -107,21 +107,24 @@ New in 1.6.0. A program that shows a control to people needs more than a number.
 
 | On a control | What it does |
 |---|---|
-| `"choices": [{"value": 0, "name": "Left"}, {"value": 1, "name": "Right"}]` | Says what each number means. Blender shows a menu, and still stores the number. Every whole number from `min` to `max` needs one, in order. Each can have an `id` |
-| `"on_off": true` | 0 is off and 1 is on. Blender shows Off and On |
+| `"choices": [{"value": 0, "name": "Left"}, {"value": 1, "name": "Right"}]` | Says what each number means. Blender lists them in the control's tooltip. Every whole number from `min` to `max` needs one, in order. Each can have an `id` |
+| `"on_off": true` | 0 is off and 1 is on |
 | `"motion": true` | It opens, slides or turns something, such as a drawer or a lid |
 | `"id": "drawer_side"` | A name for other programs that never changes. Without it, the control's name is its identity |
+
+**In Blender, a control with choices is still a plain number.** Blender can show a menu instead, but don't use one: adding or removing a menu makes Blender drop the choices already saved in files that link to the assembly.
 
 **Motion in ready-made versions.** Nothing follows the controls there, so each object that a motion control moves carries a `motion` property. It's worked out from the recipe, for the settings that version was built with:
 
 ```json
-{"Drawer 1 open": {"kind": "slide", "axis": [0, -1, 0], "unit": "m", "from": -0.3, "to": 0.131}}
+{"Drawer 1 open": {"of": "Dorm desk open", "kind": "slide", "axis": [0, -1, 0], "unit": "m", "from": -0.3, "to": 0.131}}
 ```
 
+- `of` is the assembly the control belongs to, by its name in this file. A room can hold two desks, each with a Drawer 1. New in 1.6.1.
 - `kind` is `slide` or `turn`. `unit` is `m` or `rad`.
 - `axis` is one of the object's own directions, as it stands in the file. A turn goes round the object's origin.
 - `from` and `to` are how far it can go from where it is now. A bigger setting moves it towards `to`.
-- To move it, multiply its `matrix_basis` by the slide or turn. Move every object that names the same control.
+- To move it, multiply its `matrix_basis` by the slide or turn. Move every object with the same control and the same `of`.
 - The limits hold while the other controls stay as they were built. A closed fridge door also holds its inner door shut, for example.
 
 A motion control has to slide things in a straight line or turn them round one axis. The compiler stops if it does anything else. On a control that is only passed to an assembly inside, leave `motion` out: the inner recipe marks its own.

@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.6.0'   # the same as the asset-format release it comes in
+VERSION = '1.6.1'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -27,9 +27,9 @@ def safe(where):
     return where
 
 
-def words(c):   # what each number of a control means, for Blender to show as a menu. It still stores the number
-    each = [{'value': 0, 'name': 'Off'}, {'value': 1, 'name': 'On'}] if c.get('on_off') else c.get('choices', [])
-    return {'items': [(q.get('id', q['name']), q['name'], '', 0, q['value']) for q in each]} if each else {}
+def words(c):   # what each number of a control means, for its tooltip. Never a menu on the control itself: adding or removing one makes Blender drop the choices saved in files that link to it
+    each = [(0, 'off'), (1, 'on')] if c.get('on_off') else [(q['value'], q['name']) for q in c.get('choices', [])]
+    return ', '.join(f'{v} {n}' for v, n in each)
 
 
 def renamed(n, old, new): return new if n == old else f'{new}, {n.removeprefix(old + ", ")}'
@@ -214,7 +214,7 @@ class Assembly:
         todo = [p for p in r.get('pieces', []) if (self.live or self.number(p.get('show', 1))) and p.get('collection') not in out]
         if self.live:
             for c in [*self.controls, {'name': 'Shown', 'default': 1, 'min': 0, 'max': 1, 'about': '0 hides all of it'}]:
-                n = c['name']; self.root[n] = c['default']; self.root.id_properties_ui(n).update(min=c['min'], max=c['max'], soft_min=c['min'], soft_max=c['max'], default=c['default'], description='. '.join(q for q in (c.get('group'), c.get('about')) if q), **({'subtype': UNITS[c.get('unit')]} if isinstance(c['default'], float) else {}), **words(c))
+                n = c['name']; self.root[n] = c['default']; self.root.id_properties_ui(n).update(min=c['min'], max=c['max'], soft_min=c['min'], soft_max=c['max'], default=c['default'], description='. '.join(q for q in (c.get('group'), c.get('about'), words(c)) if q), **({'subtype': UNITS[c.get('unit')]} if isinstance(c['default'], float) else {}))
                 self.root.property_overridable_library_set(f'["{n}"]', True)   # so changes are kept where this is linked
             if r.get('worked_out') or self.fixed_numbers:
                 self.workings = w = self.empty(f'{self.name}, workings', self.top, .01); w.parent = self.root; w.hide_set(True)
@@ -311,13 +311,16 @@ class Assembly:
         if not self.inside: [bpy.data.node_groups.remove(n) for n in list(bpy.data.node_groups) if not n.library]
 
     def motions(self):   # nothing in a ready-made version follows the controls any more, so each thing that could move says how far
-        def known(v, c):
-            k = {**self.known, **({} if v is None else {c['as']: v})}
-            for n, f in self.r.get('worked_out', {}).items(): k[n] = work_out(f[1:], k) if is_formula(f) else f
-            return k
+        marked, seen = [c for c in self.controls if c.get('motion')], {}
+        if not marked: return
+        def known(v, c):   # worked out once for each value, because a room has a thousand pieces
+            if (c['as'], v) not in seen:
+                k = seen[c['as'], v] = {**self.known, **({} if v is None else {c['as']: v})}
+                for n, f in self.r.get('worked_out', {}).items(): k[n] = work_out(f[1:], k) if is_formula(f) else f
+            return seen[c['as'], v]
         things = [(p, self.places[p['name']]) for p in self.r.get('places', []) if self.places[p['name']].children] + [(p, self.pieces[p['name']]) for p in self.r.get('pieces', []) if p['name'] in self.pieces and not p.get('cutter')] + [(a.entry, a.root) for a in self.parts_of]
         for p, o in things:
-            got = {c['name']: t for c in self.controls if c.get('motion') for t in [recipes.travel(p, c, lambda v, c=c: known(v, c))] if t}
+            got = {c['name']: {'of': self.called if self.inside else self.title, **t} for c in marked for t in [recipes.travel(p, c, lambda v, c=c: known(v, c))] if t}
             if got: o['motion'] = got
 
     def split(self, o, me, how):   # leaves the points that stay still, and returns the ones that move with a setting

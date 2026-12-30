@@ -35,7 +35,7 @@ desk.update_tag()
 
 - Call `update_tag()` after setting values from a script, or nothing moves.
 - `Shown` at 0 hides the whole assembly.
-- A setting with named choices shows a menu in Blender, but is set by number. `interface` lists the names in order, starting from `min`.
+- A setting with named choices is a number in Blender. `interface` lists the names in order, starting from `min`, and so does its tooltip.
 - In ready-made versions, whatever can open has a `motion` property that says which way and how far. [RECIPES.md](RECIPES.md#what-controls-mean) explains it.
 - Drivers added to its other pieces are lost when the file is saved. Drive its control object instead.
 

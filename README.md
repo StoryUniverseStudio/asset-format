@@ -208,6 +208,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.6.1:** controls with choices are plain numbers in Blender again, with the names in the tooltip. Version 1.6.0 made them menus, and Blender then dropped the choices saved in files that link to the assembly. Each `motion` record also says which assembly its control belongs to. Big assemblies build faster
 - **1.6.0:** recipes say where their parts come from, with `uses`, so they can use private assets as well as GitHub ones. Controls can name their choices, be on or off, and have an `id`. Ready-made versions record how far each door and drawer can move. `describe --write` fills in the dependency lists, `check` fails if an update would break what uses an asset, and `catalogue` shows what uses what. Older recipes still work
 - **1.5.2:** `recipe.py files --strict` checks big files against the list in the tagged release, by size and checksum. It used to trust the list in the folder, so a file that was never released could pass
 - **1.5.1:** the compiler stops if a formula could give a number that a menu doesn't have. Blender would quietly use the menu's first choice. Ready-made versions now follow menu formulas too, where they used to keep the menu's starting choice

@@ -108,6 +108,10 @@ class Folders(unittest.TestCase):
         less = {'offers': [{'name': 'Box', 'kind': 'collection', 'file': 'box.blend'}]}; T.look = lambda f: {str(x): {'faults': [], 'notes': [], 'interface': less} for x in f}
         self.edit(version='1.0.2', interface=less, **v6); self.expect('since version 1.0.1, Box: Width is gone')
         self.git('box', 'tag', '-d', 'v1.0.2'); self.edit(version='2.0.0', interface=less, **v6); c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 0, o); self.assertIn('Width is gone', o)
+    def test_choices_come_from_the_recipe(self):
+        (self.top / 'box/Box.json').write_text(json.dumps({'recipe': 1, 'name': 'Box', 'controls': [{'name': 'Side', 'choices': [{'value': 0, 'name': 'Left'}, {'value': 1, 'name': 'Right'}]}, {'name': 'Lid', 'on_off': True}, {'name': 'Width'}]}))
+        i = {'offers': [{'name': 'Box', 'kind': 'collection', 'settings': [{'name': n, 'type': 'integer', 'description': 'x'} for n in ('Side', 'Lid', 'Width')]}]}; T.name_choices(self.top / 'box', {'recipes': ['Box.json']}, i)
+        self.assertEqual([s.get('choices') for s in i['offers'][0]['settings']], [['Left', 'Right'], ['Off', 'On'], None])
     def test_catalogue(self):
         (self.top / 'nail/asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'nail', 'version': '2.1.0'})); c = T.catalogue(self.top)
         self.assertEqual((c['nail']['used_by'], c['box']['older_parts'], c['box']['made_with']), (['box'], {'nail': ['2.0.0', '2.1.0']}, {'nail': '2.0.0', 'wood': '1.0.0'})); self.assertNotIn('older_parts', c['wood'])

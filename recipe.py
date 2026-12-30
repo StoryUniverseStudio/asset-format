@@ -270,6 +270,7 @@ def undo(m, v): return [sum(m[k][i] * v[k] for k in range(3)) for i in range(3)]
 def travel(p, c, known):
     """How one control moves one place, piece or assembly: along or round which of its own axes, and how far from where it is now.
     `known` gives every number for a value of the control. None if it doesn't move."""
+    if not any(is_formula(v) for v in [*p.get('at', ()), *p.get('turn', ())]): return None
     lo, hi, now = c['min'], c['max'], known(None)[c['as']]; tries = sorted({now, *(lo + (hi - lo) * i / 64 for i in range(65))}) if not all(isinstance(x, int) for x in (lo, hi, c['default'])) else range(lo, hi + 1)
     value = lambda v, k: work_out(v[1:], k) if is_formula(v) else v; spot = lambda k: ([value(v, k) for v in p.get('at', (0, 0, 0))], [value(v, k) for v in p.get('turn', (0, 0, 0))])
     at, turn = spot(known(None)); moved = [(t, [a - b for a, b in zip(x, at)], [a - b for a, b in zip(y, turn)]) for t in tries for x, y in [spot(known(t))]]
