@@ -7,7 +7,7 @@ Defines `asset.json`, which says what a 3D asset repository is and which other r
 | File | What it is |
 |---|---|
 | `asset.schema.json` | The rules. **This is the master** |
-| `asset_tool.py` | `check`, `fetch`, `tree` and `describe`. Uses only Python's standard library and git, plus Blender for part of `check` |
+| `asset_tool.py` | `check`, `fetch`, `tree`, `describe` and `catalogue`. Uses only Python's standard library and git, plus Blender for part of `check` |
 | `AGENT_GUIDE.md` | What agents need for any asset. Asset repositories link to it |
 | `RECIPES.md`, `recipe.schema.json` | How an assembly is described as data. The page explains it, and the schema is **the master** for its form |
 | `recipe.py` | Checks recipes and lists the files they need. `compile.py` uses it too |
@@ -28,10 +28,10 @@ Read `interface` in its `asset.json`: what to link, every setting with its limit
 
 - `version` must match the newest git tag, without the `v`.
 - Point `$schema` to v1.3.0 or later for anything new or rebuilt. That turns on the checks for copies and for `interface`. Only do it once the asset really links to its parts.
-- `recipes`: the recipes in the top folder, for an assembly that has them. `dependencies.build` then lists what they name, plus `asset-format`. `$schema` must point to v1.4.0 or later.
-- Run `python3 asset_tool.py describe <folder> --write` after the last change to the Blender files. Write only `attachments` yourself.
+- `recipes`: the recipes in the top folder, for an assembly that has them. `dependencies.build` then lists what they name, plus `asset-format`. `$schema` must point to v1.6.0 or later, and each recipe needs `uses`.
+- Run `python3 asset_tool.py describe <folder> --write` after the last change to the Blender files. Write only `attachments` yourself. For an asset whose recipes have `uses`, it writes `dependencies` too.
 - `dependencies.open`: what the Blender files link to directly. What those link to is found through their own lists. `dependencies.build`: what the recipes or scripts load.
-- Use the version that was really used to make the files, not the newest one.
+- Build with the latest version of every part, and list the versions that were really used. `python3 asset_tool.py catalogue ..` shows which assets were made with older parts.
 - Textures and other included work go in `sources`, not in `dependencies`.
 - Files over 50 MB that change with new versions, and any over 100 MB, go in `release_files` and `.gitignore`, and are attached to the GitHub release. `$schema` must then point to v1.1.0 or later.
 - `tags`: singular, lower case, hyphens for spaces. Reuse words that other assets already have before making new ones. `thumbnail`: a square picture, normally `images/thumbnail.jpg` at 512 pixels. With either, `$schema` must point to v1.2.0 or later.

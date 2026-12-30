@@ -72,12 +72,58 @@
       "type": "string",
       "minLength": 1,
       "description": "The panel or heading it belongs under, such as Nose"
+     },
+     "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.-]*$",
+      "description": "A name for other programs that never changes, even if the control is renamed. Without it, the control's name is used"
+     },
+     "choices": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "value",
+        "name"
+       ],
+       "properties": {
+        "value": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string",
+         "minLength": 1
+        },
+        "id": {
+         "type": "string",
+         "pattern": "^[a-z][a-z0-9_.-]*$"
+        }
+       }
+      },
+      "description": "What each whole number means"
+     },
+     "on_off": {
+      "type": "boolean",
+      "description": "True if it is 0 for off and 1 for on"
+     },
+     "motion": {
+      "type": "boolean",
+      "description": "True if it opens, slides or turns something, such as a drawer. Ready-made versions then record how far each part can go"
      }
     }
    }
   },
   "worked_out": {
    "type": "object"
+  },
+  "uses": {
+   "type": "object",
+   "description": "Every folder the recipe takes something from, and where that comes from. RECIPES.md explains it",
+   "propertyNames": {
+    "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$"
+   }
   },
   "parts": {
    "type": "object",

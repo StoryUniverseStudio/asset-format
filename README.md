@@ -96,7 +96,7 @@ Each shape and material lives in one repository, and everything else links to it
 
 `check` tests this for assets that use version 1.3.0 or later of this format. It finds copied node groups, copied materials, and copied shapes in the Standard files. A copy that was changed or renamed is missed.
 
-**Because links follow the part,** a new version of a part changes everything that uses it. So within one first number, keep names, settings, slots, origins and the normal look the same, and add new settings switched off. Anything else needs a new first number, such as 2.0.0.
+**Because links follow the part,** a new version of a part changes everything that uses it. Everything should use the latest version, so an update must never break what already uses it. Keep names, settings, starting values, slots, origins and the normal look the same, and add new settings switched off. From version 1.6.0 of this format, `check` compares each asset with its last release and fails if something was lost. A new first number, such as 2.0.0, is only for a break that can't be avoided.
 
 ## Recipes
 
@@ -147,7 +147,7 @@ This lets a program find out what it can use and change, without opening Blender
 ```
 
 - **`offers`** is everything to link to: node groups, collections, objects and materials.
-- **`settings`** have a type, the starting value and the limits. Units are `m`, `rad`, or `factor` for 0 to 1.
+- **`settings`** have a type, the starting value and the limits. Units are `m`, `rad`, or `factor` for 0 to 1. A whole number with `choices` lists what each number means, starting from `min`.
 - **`slots`** are the materials a shape takes. **`attributes`** are what a shape writes on its surface, or what a material reads. If the names match, they work together.
 - **`ready_made`** lists the files with fixed shapes or smaller textures, and the sizes in metres.
 - **`attachments`** are places where other things join on. The location is with every setting at its starting value. `moves_with` lists the settings that change it, and `of` says which offer it's on.
@@ -208,6 +208,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.6.0:** recipes say where their parts come from, with `uses`, so they can use private assets as well as GitHub ones. Controls can name their choices, be on or off, and have an `id`. Ready-made versions record how far each door and drawer can move. `describe --write` fills in the dependency lists, `check` fails if an update would break what uses an asset, and `catalogue` shows what uses what. Older recipes still work
 - **1.5.2:** `recipe.py files --strict` checks big files against the list in the tagged release, by size and checksum. It used to trust the list in the folder, so a file that was never released could pass
 - **1.5.1:** the compiler stops if a formula could give a number that a menu doesn't have. Blender would quietly use the menu's first choice. Ready-made versions now follow menu formulas too, where they used to keep the menu's starting choice
 - **1.5.0:** recipes can hold hair. A piece can start from hair, ready-made versions keep real strands, and `compare.py` compares them

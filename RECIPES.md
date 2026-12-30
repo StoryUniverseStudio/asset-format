@@ -47,6 +47,10 @@ A recipe sits in its repository with the name of the asset, such as `dorm-desk/D
     {"name": "Width", "as": "W", "default": 0.8, "min": 0.4, "max": 1.6, "unit": "m", "about": "Left to right"}
   ],
   "worked_out": {"inside": "=W-0.036"},
+  "uses": {
+    "sawn-board": "github:StoryUniverseStudio/sawn-board",
+    "wood-oak": "github:StoryUniverseStudio/wood-oak"
+  },
   "parts": {"Sawn board": "sawn-board/Sawn board"},
   "materials": {"Oak": "wood-oak/Oak wood", "Oak end grain": "wood-oak/Oak wood"},
   "pieces": [
@@ -66,9 +70,10 @@ A recipe sits in its repository with the name of the asset, such as `dorm-desk/D
 | `recipe` | Always 1 |
 | `name` | The asset's name. The file, the collection and the control object all use it |
 | `size` | How big the control object is drawn, in metres |
-| `controls` | The settings people change. `as` is the short name that formulas use. `unit` is `m`, `rad` or `share`. `group` is the heading it belongs under, such as Nose |
+| `controls` | The settings people change. `as` is the short name that formulas use. `unit` is `m`, `rad` or `share`. `group` is the heading it belongs under, such as Nose. See [What controls mean](#what-controls-mean) for the rest |
 | `read` | Numbers stored on a part, so they're never copied by hand. See [below](#numbers-stored-on-a-part) |
 | `worked_out` | Named formulas. Each can use the controls, the `read` numbers and the ones above it |
+| `uses` | Where each folder comes from. See [Where things come from](#where-things-come-from) |
 | `parts` | Node groups by name, and the file each comes from, as `repository/File` without `.blend` |
 | `materials` | The same for materials |
 | `collections` | Groups of pieces. With `"loose": true` it sits beside the assembly, and is left out when the assembly is used inside another |
@@ -77,6 +82,49 @@ A recipe sits in its repository with the name of the asset, such as `dorm-desk/D
 | `assemblies` | Whole assemblies used inside this one |
 | `pieces` | Everything else. Each one becomes a separate object |
 | `ready_made` | The versions to generate as fixed shapes, with their `settings`, `levels` and `swap_materials` |
+
+### Where things come from
+
+New in 1.6.0. `uses` lists every folder the recipe takes something from, except its own, and where to get it. Each reference starts with its source:
+
+```json
+"uses": {
+  "sawn-board": "github:StoryUniverseStudio/sawn-board",
+  "entry-door": {"from": "assetstudio:building.entry_door@3", "digest": "sha256:<64 letters and numbers>"}
+}
+```
+
+- **The rest of the recipe uses only the folder name.** Moving an asset from a private store to GitHub changes one line.
+- **`github:` has no version, because parts are always the latest.** The release records which version of each part it was made with, in `dependencies` and in its file list. The folder name has to be the repository's name.
+- **Any other source decides what comes after its colon.** It has to include a digest, because two computers could hold different things under the same name. Whoever supplies the folder checks the digest.
+- **The compiler never downloads.** It needs a folder for each name, side by side, and says where a missing one comes from.
+- **A build holds one version of everything.** If a recipe and one inside it use the same folder name for different things, it stops.
+- **Something published can only use published things.** `files --strict` and `asset_tool.py check` refuse any source except `github:`.
+
+### What controls mean
+
+New in 1.6.0. A program that shows a control to people needs more than a number.
+
+| On a control | What it does |
+|---|---|
+| `"choices": [{"value": 0, "name": "Left"}, {"value": 1, "name": "Right"}]` | Says what each number means. Blender shows a menu, and still stores the number. Every whole number from `min` to `max` needs one, in order. Each can have an `id` |
+| `"on_off": true` | 0 is off and 1 is on. Blender shows Off and On |
+| `"motion": true` | It opens, slides or turns something, such as a drawer or a lid |
+| `"id": "drawer_side"` | A name for other programs that never changes. Without it, the control's name is its identity |
+
+**Motion in ready-made versions.** Nothing follows the controls there, so each object that a motion control moves carries a `motion` property. It's worked out from the recipe, for the settings that version was built with:
+
+```json
+{"Drawer 1 open": {"kind": "slide", "axis": [0, -1, 0], "unit": "m", "from": -0.3, "to": 0.131}}
+```
+
+- `kind` is `slide` or `turn`. `unit` is `m` or `rad`.
+- `axis` is one of the object's own directions, as it stands in the file. A turn goes round the object's origin.
+- `from` and `to` are how far it can go from where it is now. A bigger setting moves it towards `to`.
+- To move it, multiply its `matrix_basis` by the slide or turn. Move every object that names the same control.
+- The limits hold while the other controls stay as they were built. A closed fridge door also holds its inner door shut, for example.
+
+A motion control has to slide things in a straight line or turn them round one axis. The compiler stops if it does anything else. On a control that is only passed to an assembly inside, leave `motion` out: the inner recipe marks its own.
 
 ### A piece
 
@@ -158,11 +206,13 @@ Some positions depend on a part's own shape, such as where the eyes sit in a fac
 
 ## Names are a promise
 
-Projects save their changes against names. Within one first version number, keep the names of assets, pieces, controls, settings, slots, attributes and collections. Give every new control and setting a default that changes nothing.
+Everything uses the latest version of its parts, so a new version must never break what already uses it. Keep the names of assets, pieces, controls, settings, slots, attributes and collections. Keep the starting values, and never tighten limits or renumber choices. Give every new control and setting a default that changes nothing.
+
+`asset_tool.py check` compares each asset with its last release, and fails if something was lost. If a part really has to work differently, add a setting that starts off, or make it a new asset. It can't see a changed look or origin, so rebuild and look at what uses the part.
 
 ## What a version needs
 
-`python3 recipe.py files <recipe> --make "Dorm desk:Standard"` lists every file that version needs, with its release, size and SHA-256. Without `--make` it lists every version. Files and recipes are named from the library folder, such as `dorm-desk/Dorm desk.json`, and `build_first` uses the same names. `repositories` gives the commit each release is pinned to.
+`python3 recipe.py files <recipe> --make "Dorm desk:Standard"` lists every file that version needs, with its release, size and SHA-256. Without `--make` it lists every version. Files and recipes are named from the library folder, such as `dorm-desk/Dorm desk.json`, and `build_first` uses the same names. `repositories` gives the commit each release is pinned to, and `uses` says where each folder comes from.
 
 Each version needs only its own material files: Standard uses the ` - 4K` file, Background the ` - 1K` file, and both use the full one if there's no smaller one. Checking, listing and building all follow the same rule.
 
@@ -171,8 +221,8 @@ Use `--strict` before publishing. It stops unless every file is exactly what a t
 ## In a repository
 
 - **The recipe goes in the top folder,** with the name of its assembly, such as `dorm-desk/Dorm desk.json`. The adjustable file, `Dorm desk.blend`, goes beside it.
-- **List it in `asset.json`:** `"recipes": ["Dorm desk.json"]`, with `$schema` pointing to v1.4.0 or later.
-- **`dependencies.build`** lists every repository the recipe names, and `StoryUniverseStudio/asset-format` at the version that built it.
+- **List it in `asset.json`:** `"recipes": ["Dorm desk.json"]`, with `$schema` pointing to v1.6.0 or later.
+- **`dependencies` is written for you** from `uses` by `asset_tool.py describe --write`, with the version of each part beside it. Update those folders to the latest first.
 - **`asset_tool.py check`** checks the recipe, those lists, and that the adjustable file has the same controls.
 - **Two builds of the same recipe differ in their bytes,** because Blender saves them differently each time. Compare them with `compare.py`.
 

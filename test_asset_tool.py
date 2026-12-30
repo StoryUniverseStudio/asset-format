@@ -98,6 +98,19 @@ class Folders(unittest.TestCase):
         self.seen(); a = {'name': 'Lid', 'location': [0, 0, 1], 'moves_with': ['Width']}; self.edit(version='1.0.1', interface={**self.FACE, 'attachments': [a]}, **self.NEW); self.assertEqual(self.run_(T.check, [self.top / 'box'])[0], 0)
         self.edit(version='1.0.2', interface={**self.FACE, 'attachments': [{**a, 'moves_with': ['Height']}]}, **self.NEW); self.expect('not a setting')
         self.edit(version='1.0.3', interface={**self.FACE, 'attachments': [{**a, 'of': 'Bag'}]}, **self.NEW); self.expect('not in offers')
+    def test_breaks(self):
+        old = {'offers': [{'name': 'Box', 'kind': 'node_group', 'file': 'Box.blend', 'slots': ['Wood'], 'attributes': ['wear'], 'settings': [{'name': 'Width', 'type': 'number', 'unit': 'm', 'default': .5, 'min': 0, 'max': 2}, {'name': 'Side', 'type': 'integer', 'default': 0, 'min': 0, 'max': 1, 'choices': ['Left', 'Right']}, {'name': 'Lid', 'type': 'choice', 'default': 'Flat', 'choices': ['Flat', 'Domed']}]}]}
+        def now(change): n = copy.deepcopy(old); change(n['offers'][0]); return T.breaks(old, n)
+        self.assertEqual(now(lambda o: (o['settings'].insert(0, {'name': 'New', 'type': 'number', 'default': 0}), o['settings'][1].update(min=-1, max=3), o['settings'][2].update(max=2, choices=['Left', 'Right', 'Both']), o['settings'][3].update(choices=['Domed', 'Flat', 'Round']), o['slots'].append('Metal'))), [])
+        for change, words in ((lambda o: o.update(name='Case'), 'is gone'), (lambda o: o.update(file='B.blend'), 'moved'), (lambda o: o['settings'].pop(0), 'Width is gone'), (lambda o: o['settings'][0].update(default=.6), 'starts at'), (lambda o: o['settings'][0].update(max=1), 'tighter'), (lambda o: o['settings'][0].update(unit='rad'), 'different kind'), (lambda o: o['settings'][1].update(choices=['Right', 'Left']), 'changed their number'), (lambda o: o['settings'][2].update(choices=['Flat']), 'lost the choice Domed'), (lambda o: o.update(slots=[]), 'lost the slot'), (lambda o: o.update(attributes=[]), 'lost the attribute')): got = now(change); self.assertTrue(len(got) == 1 and words in got[0], (words, got))
+    def test_breaking_release(self):
+        v6 = {'$schema': 'https://example.com/v1.6.0/asset.schema.json'}; self.seen(); self.edit(version='1.0.1', interface=self.FACE, **v6); self.assertEqual(self.run_(T.check, [self.top / 'box'])[0], 0)
+        less = {'offers': [{'name': 'Box', 'kind': 'collection', 'file': 'box.blend'}]}; T.look = lambda f: {str(x): {'faults': [], 'notes': [], 'interface': less} for x in f}
+        self.edit(version='1.0.2', interface=less, **v6); self.expect('since version 1.0.1, Box: Width is gone')
+        self.git('box', 'tag', '-d', 'v1.0.2'); self.edit(version='2.0.0', interface=less, **v6); c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 0, o); self.assertIn('Width is gone', o)
+    def test_catalogue(self):
+        (self.top / 'nail/asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'nail', 'version': '2.1.0'})); c = T.catalogue(self.top)
+        self.assertEqual((c['nail']['used_by'], c['box']['older_parts'], c['box']['made_with']), (['box'], {'nail': ['2.0.0', '2.1.0']}, {'nail': '2.0.0', 'wood': '1.0.0'})); self.assertNotIn('older_parts', c['wood'])
     def test_part_moved_on(self):
         self.seen(); (self.top / 'nail/asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'nail', 'version': '3.0.0', 'repository': 'https://github.com/someone/nail'})); self.save('nail', 'v3.0.0'); self.edit(version='1.0.1', interface=self.FACE, **self.NEW); self.expect('nail is now version 3.0.0')
     def test_link_through_a_part(self):   # box opens wood, and wood opens oil

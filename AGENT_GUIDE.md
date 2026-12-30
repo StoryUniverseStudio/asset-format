@@ -35,6 +35,8 @@ desk.update_tag()
 
 - Call `update_tag()` after setting values from a script, or nothing moves.
 - `Shown` at 0 hides the whole assembly.
+- A setting with named choices shows a menu in Blender, but is set by number. `interface` lists the names in order, starting from `min`.
+- In ready-made versions, whatever can open has a `motion` property that says which way and how far. [RECIPES.md](RECIPES.md#what-controls-mean) explains it.
 - Drivers added to its other pieces are lost when the file is saved. Drive its control object instead.
 
 ## Use a base model
@@ -54,8 +56,9 @@ In Blender 5.3 the older `modifier["Socket_2"]` way fails. Units are metres and 
 1. Change a shape in the base model's own repository. Change what goes where in the recipe. Never edit a generated file.
 2. Follow [RECIPES.md](RECIPES.md), then run `python3 recipe.py check <recipe>`.
 3. Build it, look at a render, and check the smallest and largest settings.
-4. Keep names, settings, slots and origins the same within one first version number.
-5. Run `python3 asset_tool.py check <folder>`.
+4. Never break what uses it. Keep names, settings, starting values, slots and origins the same, and add new settings switched off.
+5. Build with the latest version of every part, then run `python3 asset_tool.py describe <folder> --write`.
+6. Run `python3 asset_tool.py check <folder>`.
 
 ## Rules
 

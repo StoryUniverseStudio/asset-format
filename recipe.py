@@ -93,6 +93,34 @@ def read(path):
 
 def inside(where): return not (where.startswith(('/', '\\')) or '..' in re.split(r'[/\\]', where) or ':' in where)
 
+# ---- where things come from
+def source(ref):
+    """The reference and the digest in one entry of `uses`."""
+    return (ref.get('from'), ref.get('digest')) if isinstance(ref, dict) else (ref, None)
+
+def folders(r):
+    """Every folder a written-out recipe takes something from."""
+    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *r.get('materials', {}).values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c)]}
+
+def source_faults(r, own=None):
+    """What's wrong with `uses`. `own` is the folder the recipe is in, which never has to be listed."""
+    if 'uses' not in r: return []
+    out = []; need = folders(r) - {own}
+    for name, ref in r['uses'].items():
+        if not isinstance(ref, (str, dict)) or isinstance(ref, dict) and set(ref) - {'from', 'digest'}: out.append(f'uses {name} should be a reference, or a reference and its digest'); continue
+        where, code = source(ref); m = re.fullmatch(r'([a-z][a-z0-9-]*):(\S+)', where) if isinstance(where, str) else None
+        if not m: out.append(f'uses {name}: {where!r} should start with its source, such as github:'); continue
+        if code is not None and not (isinstance(code, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', code)): out.append(f'uses {name}: the digest should be sha256: and 64 letters and numbers')
+        if m[1] == 'github':
+            g = re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9][A-Za-z0-9._-]*)', m[2])
+            if '@' in m[2]: out.append(f'uses {name}: leave out the version. Parts are always the latest, and each release records the versions it was made with')
+            elif not g: out.append(f'uses {name}: {where} should be github:owner/repository')
+            elif g[1] != name: out.append(f'uses {name}: the short name has to be {g[1]}, because Blender files find each other by folder')
+            if code is not None: out.append(f'uses {name}: leave out the digest. Each release records the checksums')
+        elif code is None: out.append(f'uses {name}: {where} needs its digest, because two computers could hold different things under that name')
+    out += [f'{n} is not in uses, so nothing says where it comes from' for n in sorted(need - set(r['uses']))]
+    return out + [f'uses lists {n}, but nothing here takes anything from it' for n in sorted(set(r['uses']) - need)]
+
 def child(where, library, beside):   # the recipe of an assembly used inside another
     for f in (Path(library) / (where + '.json'), Path(beside) / (where.rsplit('/', 1)[-1] + '.json')):
         if f.is_file(): return f
@@ -110,13 +138,22 @@ def faults(recipe, library=None, beside=None, chosen=None):
     except (KeyError, TypeError, AttributeError) as e: return problems(recipe, schema, 'recipe') or [f'a repeat is not in the right form: {e!r}']
     out = problems(r, schema, 'recipe')   # after the repeats are written out, because braces can stand for numbers
     if out: return out
+    own = Path(beside).resolve().name if beside else None; out += source_faults(r, own)
+    if library: out += [f'there is no folder called {n}. It comes from {source(ref)[0]}' for n, ref in r.get('uses', {}).items() if n != own and not (Path(library) / n).is_dir()]
     bad = out.append; controls = r.get('controls', []); known = {}; low = {}; high = {}
     for n in [r['name'], *(q['name'] for q in r.get('ready_made', []))]:
         if n.startswith('.') or re.search(r'[/\\:*?"<>|\x00-\x1f]', n): bad(f'{n!r} cannot be used as a file name')
-    for what, names in (('control', [c['name'] for c in controls]), ('short name', [c['as'] for c in controls] + list(r.get('read', {})) + list(r.get('worked_out', {}))), ('place', [p['name'] for p in r.get('places', [])]), ('piece or assembly', [p['name'] for p in r.get('pieces', []) + r.get('assemblies', [])]), ('collection', [c['name'] for c in r.get('collections', [])]), ('ready-made version', [q['name'] for q in r.get('ready_made', [])])):
+    for what, names in (('control', [c['name'] for c in controls]), ('id', [c['id'] for c in controls if 'id' in c]), ('short name', [c['as'] for c in controls] + list(r.get('read', {})) + list(r.get('worked_out', {}))), ('place', [p['name'] for p in r.get('places', [])]), ('piece or assembly', [p['name'] for p in r.get('pieces', []) + r.get('assemblies', [])]), ('collection', [c['name'] for c in r.get('collections', [])]), ('ready-made version', [q['name'] for q in r.get('ready_made', [])])):
         for n in sorted(n for n, c in Counter(names).items() if c > 1): bad(f'two things use the {what} {n}')
     for c in controls:
         if not c['min'] <= c['default'] <= c['max']: bad(f'{c["name"]} starts outside its limits')
+        if 'choices' in c and c.get('on_off'): bad(f'{c["name"]} has both choices and on_off')
+        if 'choices' in c:
+            if [q['value'] for q in c['choices']] != list(range(int(c['min']), int(c['max']) + 1)): bad(f'{c["name"]} needs one choice for each whole number from its smallest to its largest, in order')
+            for k in ('name', 'id'):
+                if len({q[k] for q in c['choices'] if k in q}) != sum(k in q for q in c['choices']): bad(f'{c["name"]} has two choices with the same {k}')
+        if c.get('on_off') and (c['min'], c['max']) != (0, 1): bad(f'{c["name"]} is on or off, so it has to go from 0 to 1')
+        if ('choices' in c or c.get('on_off')) and not all(isinstance(c[k], int) for k in ('default', 'min', 'max')): bad(f'{c["name"]} needs whole numbers')
         if c['name'] == 'Shown': bad('Shown is added to every assembly, so a control cannot use that name')
         known[c['as']], low[c['as']], high[c['as']] = c['default'], c['min'], c['max']
     for n in [c['as'] for c in controls] + list(r.get('read', {})) + list(r.get('worked_out', {})):
@@ -222,6 +259,35 @@ def load(path, library=None, chosen=None):
     if bad: raise Wrong('\n'.join(f'{Path(path).name}: {b}' for b in bad[:20]) + (f'\n... and {len(bad) - 20} more' if len(bad) > 20 else ''))
     return expand(r)
 
+# ---- how far things move
+def turned(a, axis):   # a turn round X, Y or Z, as rows
+    c, s = math.cos(a), math.sin(a); return ([[1, 0, 0], [0, c, -s], [0, s, c]], [[c, 0, s], [0, 1, 0], [-s, 0, c]], [[c, -s, 0], [s, c, 0], [0, 0, 1]])[axis]
+
+def times(a, b): return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+def undo(m, v): return [sum(m[k][i] * v[k] for k in range(3)) for i in range(3)]   # a direction, as something turned by m sees it
+
+def travel(p, c, known):
+    """How one control moves one place, piece or assembly: along or round which of its own axes, and how far from where it is now.
+    `known` gives every number for a value of the control. None if it doesn't move."""
+    lo, hi, now = c['min'], c['max'], known(None)[c['as']]; tries = sorted({now, *(lo + (hi - lo) * i / 64 for i in range(65))}) if not all(isinstance(x, int) for x in (lo, hi, c['default'])) else range(lo, hi + 1)
+    value = lambda v, k: work_out(v[1:], k) if is_formula(v) else v; spot = lambda k: ([value(v, k) for v in p.get('at', (0, 0, 0))], [value(v, k) for v in p.get('turn', (0, 0, 0))])
+    at, turn = spot(known(None)); moved = [(t, [a - b for a, b in zip(x, at)], [a - b for a, b in zip(y, turn)]) for t in tries for x, y in [spot(known(t))]]
+    slides, turns = any(abs(v) > 1e-7 for _, d, _ in moved for v in d), {i for _, _, d in moved for i, v in enumerate(d) if abs(v) > 1e-7}
+    if not slides and not turns: return None
+    if slides and turns or len(turns) > 1: raise Wrong(f'{c["name"]} moves {p["name"]} in more than one way at once, so it cannot be marked as motion')
+    if turns:
+        i, = turns; x, y = turned(turn[0], 0), turned(turn[1], 1); axis = [1, 0, 0] if i == 0 else undo(x, [0, 1, 0]) if i == 1 else undo(times(y, x), [0, 0, 1]); far = [d[i] for _, _, d in moved]; kind, unit = 'turn', 'rad'
+    else:
+        if 'scale' in p: raise Wrong(f'{p["name"]} is scaled, so {c["name"]} cannot be marked as motion')
+        far = max((d for _, d, _ in moved), key=lambda d: sum(v * v for v in d)); n = math.sqrt(sum(v * v for v in far)); axis = [v / n for v in far]; far = [sum(a * b for a, b in zip(d, axis)) for _, d, _ in moved]
+        if any(abs(v - f * a) > 1e-6 for f, (_, d, _) in zip(far, moved) for v, a in zip(d, axis)): raise Wrong(f'{c["name"]} does not move {p["name"]} in a straight line, so it cannot be marked as motion')
+        if 'turn' in p: axis = undo(times(turned(turn[2], 2), times(turned(turn[1], 1), turned(turn[0], 0))), axis)
+        else: x, y = p.get('x', (1, 0, 0)), p.get('y', (0, 1, 0)); z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]; axis = [sum(a * b for a, b in zip(axis, w)) for w in (x, y, z)]
+        kind, unit = 'slide', 'm'
+    if far[-1] < far[0]: far, axis = [-f for f in far], [-a for a in axis]   # a bigger setting always moves it the positive way
+    return {'kind': kind, 'axis': [round(a, 6) + 0. for a in axis], 'unit': unit, 'from': round(min(far), 6) + 0., 'to': round(max(far), 6) + 0.}
+
 # ---- what each version needs
 PICTURES = {None: '', 'Hero': '', 'Standard': ' - 4K', 'Background': ' - 1K'}   # the size of pictures each level's materials use. None is the adjustable file
 
@@ -253,13 +319,24 @@ def family(path, library, only=None):   # this recipe and every one inside it, t
         if p in chain: raise Wrong(f'{name} is inside itself')
         if p in out: return
         r = load(p, library, [(n, l, s if p == Path(path).resolve() else {}) for n, l, s in chosen]); [go(child(a['from'], library, p.parent), a['from'] + '.json', (*chain, p)) for a in r.get('assemblies', [])]; out[p] = r; order.append((name, p))
-    root = Path(path).resolve(); go(root, root.relative_to(library).as_posix() if root.is_relative_to(library) else root.name, ()); return [(n, p, out[p]) for n, p in order]
+    root = Path(path).resolve(); go(root, root.relative_to(library).as_posix() if root.is_relative_to(library) else root.name, ()); got = [(n, p, out[p]) for n, p in order]; sources(got); return got
+
+def sources(all_):
+    """Where every folder in a recipe and the ones inside it comes from. A build holds one version of each thing, so they have to agree."""
+    out = {}
+    for name, _, r in all_:
+        for n, ref in r.get('uses', {}).items():
+            if n in out and out[n][0] != ref: raise Wrong(f'{n} means {source(out[n][0])[0]} in {out[n][1]}, but {source(ref)[0]} in {name}. A build can hold only one of them')
+            out.setdefault(n, (ref, name))
+    return {n: ref for n, (ref, _) in sorted(out.items())}
 
 def files(path, library, only=None, strict=False):
     """For each version: the files it needs, with releases, sizes and checksums. `strict` is for publishing: everything has to be exactly what a tagged release holds."""
     import subprocess, tempfile
     from asset_tool import SCAN, blender, digest, git, release_list
-    library = Path(library).resolve(); all_ = family(path, library, only); chosen = pick(all_[-1][2], only); seen, known, repos = {}, {}, {}
+    library = Path(library).resolve(); all_ = family(path, library, only); come = sources(all_); private = [n for n, ref in come.items() if not source(ref)[0].startswith('github:')]
+    if strict and private: raise Wrong(f'{private[0]} comes from {source(come[private[0]])[0]}, which other people cannot get. Something published can only use published things')
+    chosen = pick(all_[-1][2], only); seen, known, repos = {}, {}, {}
     def needs(level, swap):
         w = set()
         for _, _, r in all_:
@@ -296,7 +373,7 @@ def files(path, library, only=None, strict=False):
         if lost: raise Wrong(f'{name} needs {lost[0]}, which is missing')
         got = sorted((about(x) for x in w), key=lambda e: e['file']); mine = [about(p, n) for n, p, _ in all_]
         out.append({'target': name, 'build_first': [n for n, _, _ in all_[:-1]] if level is None else [], 'size': sum(e['size'] for e in got + mine), 'recipes': mine, 'files': got})
-    return {'targets': out, 'repositories': {n: {'release': r['release'], 'commit': r['commit']} for n, r in sorted(repos.items())}}
+    return {'targets': out, 'uses': come, 'repositories': {n: {'release': r['release'], 'commit': r['commit']} for n, r in sorted(repos.items())}}
 
 def main():
     if len(sys.argv) < 3 or sys.argv[1] not in ('check', 'show', 'files'): sys.exit(__doc__)

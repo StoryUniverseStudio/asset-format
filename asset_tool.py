@@ -4,7 +4,9 @@
   asset_tool.py check FOLDER...            check asset.json against the format, the git tags and the files
   asset_tool.py fetch FOLDER [--build]     download what an asset needs, into folders beside it
   asset_tool.py tree FOLDER [--build]      show what an asset needs, without downloading anything
-  asset_tool.py describe FOLDER [--write]  show the interface entry its Blender files give, or write it into asset.json
+  asset_tool.py describe FOLDER [--write]  show the interface entry its Blender files give, or write it into asset.json.
+                                           For an asset with recipes that say where parts come from, --write fills in dependencies too
+  asset_tool.py catalogue LIBRARY          list every asset in a folder, what uses it, and which were made with older parts
 
 --build includes what is only needed to rebuild it from its scripts.
 Set BLENDER to the Blender program if the check can't find it.
@@ -300,26 +302,61 @@ for job in jobs:
 json.dump(out, open(args[1], 'w'))
 """
 
+def since(data, *version):
+    m = re.search(r'/v(\d+)\.(\d+)\.\d+/asset\.schema\.json$', data.get('$schema', '')); return bool(m) and (int(m[1]), int(m[2])) >= version
+
 def follows_links(data):
     """From format 1.3.0, an asset links to its parts instead of copying them, and describes itself."""
-    m = re.search(r'/v(\d+)\.(\d+)\.\d+/asset\.schema\.json$', data.get('$schema', '')); return bool(m) and (int(m[1]), int(m[2])) >= (1, 3)
+    return since(data, 1, 3)
+
+def breaks(old, new):
+    """What something made with the old interface would lose with the new one. Everything uses the latest parts, so this should be nothing."""
+    out = []; have = {(o['kind'], o['name']): o for o in new.get('offers', [])}
+    for o in old.get('offers', []):
+        n = have.get((o['kind'], o['name'])); at = o['name']
+        if not n: out.append(f'{at} is gone'); continue
+        if n['file'] != o['file']: out.append(f'{at} moved from {o["file"]} to {n["file"]}')
+        there = {s['name']: s for s in n.get('settings', [])}
+        for s in o.get('settings', []):
+            t = there.get(s['name']); w = f'{at}: {s["name"]}'
+            if not t: out.append(f'{w} is gone'); continue
+            if (s['type'], s.get('unit')) != (t['type'], t.get('unit')): out.append(f'{w} is a different kind of setting'); continue
+            if s.get('default') != t.get('default'): out.append(f'{w} starts at {t.get("default")}, and not {s.get("default")}')
+            if 'min' in t and t['min'] > s.get('min', float('-inf')) or 'max' in t and t['max'] < s.get('max', float('inf')): out.append(f'{w} has tighter limits')
+            a, b = s.get('choices', []), t.get('choices', [])
+            if s['type'] == 'integer' and a:
+                a, b = ({q: i + x.get('min', 0) for i, q in enumerate(c)} for x, c in ((s, a), (t, b)))
+                if any(b.get(q) != i for q, i in a.items()): out.append(f'{w} has choices that changed their number or name')
+            elif set(a) - set(b): out.append(f'{w} lost the choice {sorted(set(a) - set(b))[0]}')
+        for k in ('slots', 'attributes') if o['kind'] == 'node_group' else ():
+            out += [f'{at} lost the {k[:-1]} {x}' for x in o.get(k, []) if x not in n.get(k, [])]
+    return out
+
+def before(r, version):
+    """The asset.json of the release before this version, or None."""
+    old = [t for t in tags(r) if order(t[1:]) < order(version)]
+    if not old: return None
+    try: return json.loads(git(r, 'show', f'{max(old, key=lambda t: order(t[1:]))}:asset.json').stdout)
+    except ValueError: return None
 
 def recipe_faults(r, data):
     """What's wrong with an asset's recipes, and the repositories they use."""
     import recipe
-    out, uses = [], {'asset-format'} if data.get('recipes') else set(); m = re.search(r'/v(\d+)\.(\d+)\.\d+/asset\.schema\.json$', data.get('$schema', ''))
-    if data.get('recipes') and m and (int(m[1]), int(m[2])) < (1, 4): out.append('it has recipes, so $schema should point to v1.4.0 or later')
+    out, uses = [], {'asset-format'} if data.get('recipes') else set()
+    if data.get('recipes') and '$schema' in data and not since(data, 1, 4): out.append('it has recipes, so $schema should point to v1.4.0 or later')
     for f in data.get('recipes', []):
         try: d = recipe.read(r / f)
         except (recipe.Wrong, OSError, ValueError) as e: out.append(f'{f}: {e}'); continue
         wrong = recipe.faults(d, r.parent, r); out += [f'{f}: {w}' for w in wrong[:10]]
         if wrong: continue
-        d = recipe.expand(d); froms = [*d.get('parts', {}).values(), *d.get('materials', {}).values(), *(c['from'] for c in [*d.get('curves', {}).values(), *d.get('read', {}).values(), *d.get('assemblies', []), *(p['mesh'] for p in d.get('pieces', []) if 'mesh' in p)] if 'from' in c)]
-        uses |= {w.split('/')[0] for w in froms} - {r.name}
+        d = recipe.expand(d); uses |= recipe.folders(d) - {r.name}
+        if since(data, 1, 6) and 'uses' not in d: out.append(f'{f}: it has no uses, so nothing says where its parts come from')
+        if 'uses' in d and not since(data, 1, 6): out.append(f'{f} has uses, so $schema should point to v1.6.0 or later')
+        out += [f'{f}: {n} comes from {recipe.source(ref)[0]}, which other people cannot get' for n, ref in d.get('uses', {}).items() if not recipe.source(ref)[0].startswith('github:')]
         offer = next((o for o in data.get('interface', {}).get('offers', []) if o['name'] == d['name'] and o['kind'] == 'collection'), None)
         if not offer: out.append(f'{f}: no Blender file here offers {d["name"]}. Build its adjustable file'); continue
         near = lambda s: {c['name']: tuple(round(float(c[k]), 4) for k in ('default', 'min', 'max')) for c in s if all(isinstance(c.get(k), (int, float)) for k in ('default', 'min', 'max'))}
-        if {k: v for k, v in near(offer.get('settings', [])).items() if k != 'Shown'} != near(d.get('controls', [])): out.append(f'{f}: its controls are not the ones in {offer["file"]}. Build that file again')
+        if {k: v for k, v in near(offer.get('settings', [])).items() if k != 'Shown'} != near(d.get('controls', [])) or {s['name']: s['choices'] for s in offer.get('settings', []) if 'choices' in s} != {c['name']: ['Off', 'On'] if c.get('on_off') else [q['name'] for q in c['choices']] for c in d.get('controls', []) if 'choices' in c or c.get('on_off')}: out.append(f'{f}: its controls are not the ones in {offer["file"]}. Build that file again')
     return out, uses
 
 def look(folders):
@@ -351,6 +388,34 @@ def pretty(v, at=0, width=140):
     pad = ' ' * (at + 2); rows = [pad + (json.dumps(k, ensure_ascii=False) + ': ' + pretty(x, at + 2, width)) for k, x in v.items()] if isinstance(v, dict) else [pad + pretty(x, at + 2, width) for x in v]
     return ('{' if isinstance(v, dict) else '[') + '\n' + ',\n'.join(rows) + '\n' + ' ' * at + ('}' if isinstance(v, dict) else ']')
 
+def newest_parts(r, data):
+    """The dependency lists for an asset whose recipes say where everything comes from: each part at the version beside it, which should be the latest. None for other assets."""
+    import recipe
+    each = [recipe.expand(recipe.read(r / f)) for f in data.get('recipes', [])]
+    if not each or not all('uses' in d for d in each): return None
+    from_ = recipe.sources([(f, None, d) for f, d in zip(data['recipes'], each)]); private = [n for n, ref in from_.items() if not recipe.source(ref)[0].startswith('github:')]
+    if private: sys.exit(f'{private[0]} comes from {recipe.source(from_[private[0]])[0]}, so this cannot be published and asset.json cannot list it')
+    lost = [n for n in from_ if not read(r.parent / n)[0]]
+    if lost: sys.exit(f'{lost[0]} is not beside it, so its version is not known')
+    at = {n: (recipe.source(ref)[0][7:], read(r.parent / n)[0]['version']) for n, ref in from_.items()}; seen = used_by_files([r])
+    if seen is None: sys.exit('Blender was not found. Set BLENDER to the program.')
+    opened = {Path(t).relative_to(r.parent).parts[0] for f in seen.values() for t in f or [] if Path(t).is_relative_to(r.parent) and not Path(t).is_relative_to(r)}
+    tool = re.search(r"^VERSION = '([\d.]+)'", (Path(__file__).resolve().parent / 'compile.py').read_text(encoding='utf-8'), re.M)[1]
+    return {'open': {k: v for n, (k, v) in sorted(at.items()) if n in opened}, 'build': dict(sorted([*at.values(), ('StoryUniverseStudio/asset-format', tool)]))}
+
+def catalogue(library):
+    """Every asset in a folder, what it was made with, and what uses it."""
+    out = {}
+    for p in sorted(Path(library).resolve().iterdir()):
+        d = read(p)[0] if (p / 'asset.json').is_file() else None
+        if d: out[p.name] = {'title': d['title'], 'version': d['version'], 'type': d['type'], 'from': 'github:' + '/'.join(d['repository'].split('/')[3:5]), 'made_with': {n.split('/')[1]: v for n, v in sorted(needs(d, True).items()) if not n.endswith('/asset-format')}, 'used_by': []}
+    for n, e in out.items():
+        for part in e['made_with']:
+            if part in out: out[part]['used_by'].append(n)
+        old = {k: [v, out[k]['version']] for k, v in e['made_with'].items() if k in out and out[k]['version'] != v}
+        if old: e['older_parts'] = old
+    return out
+
 def describe(folder, write):
     r = Path(folder).resolve(); data, bad = read(r)
     if bad: sys.exit(f'{r.name}: ' + '; '.join(bad))
@@ -361,7 +426,9 @@ def describe(folder, write):
     new = dict(seen['interface']); kept = data.get('interface', {}).get('attachments')
     if kept: new['attachments'] = kept
     if not write: print(pretty(new)); return 0
-    data['interface'] = new; (r / 'asset.json').write_text(pretty(data) + '\n', encoding='utf-8'); print(f'wrote interface in {r.name}/asset.json'); return 0
+    data['interface'] = new; lists = newest_parts(r, data)
+    if lists: data['dependencies'] = lists
+    (r / 'asset.json').write_text(pretty(data) + '\n', encoding='utf-8'); print(f'wrote interface{" and dependencies" if lists else ""} in {r.name}/asset.json'); return 0
 
 def check(folders):
     folders = [Path(f).resolve() for f in folders]; seen = used_by_files(folders); bad_total = 0; abouts = {f: read(f) for f in folders}; looked = look([f for f, (d, b) in abouts.items() if d and not b and follows_links(d)])
@@ -411,6 +478,8 @@ def check(folders):
                 saw = looked[str(r)]; bad += saw['faults']; notes += saw['notes']
                 if not told: bad.append('it has no interface. Run asset_tool.py describe --write')
                 elif saw['interface'] and {k: v for k, v in told.items() if k != 'attachments'} != saw['interface']: bad.append('interface does not match the Blender files. Run asset_tool.py describe --write')
+                old = before(r, data['version']) or {}; lost = breaks(old.get('interface', {}), told) if told else []; kept = old.get('version', '').split('.')[0] == data['version'].split('.')[0]
+                if lost: (bad if kept and since(data, 1, 6) else notes).extend(f'since version {old["version"]}, {x}. Anything that uses it could break' for x in lost)
             # what the scripts mention
             code = '\n'.join(p.read_text(encoding='utf-8') for p in sorted((r / 'source').glob('*.py')) if not p.name.startswith('._')) if (r / 'source').is_dir() else ''
             wrong, uses = recipe_faults(r, data); bad += wrong
@@ -484,6 +553,7 @@ if __name__ == '__main__':
     a = [x for x in sys.argv[1:] if x not in ('--build', '--write')]; b = '--build' in sys.argv; w = '--write' in sys.argv
     if len(a) == 2 and a[0] == 'describe' and not b: sys.exit(describe(a[1], w))
     if w: sys.exit(__doc__)
+    if len(a) == 2 and a[0] == 'catalogue' and not b: print(pretty(catalogue(a[1]))); sys.exit()
     if len(a) >= 2 and a[0] == 'check' and not b: sys.exit(check(a[1:]))
     if len(a) == 2 and a[0] in ('fetch', 'tree'): sys.exit(walk(a[1], b, a[0] == 'fetch'))
     sys.exit(__doc__)

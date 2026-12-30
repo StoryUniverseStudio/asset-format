@@ -1,7 +1,7 @@
 """Tests for recipe.py. Run python3 test_recipe.py. They need no Blender."""
-import copy, hashlib, json, subprocess, tempfile, unittest
+import copy, hashlib, json, math, subprocess, tempfile, unittest
 from pathlib import Path
-from recipe import Wrong, expand, faults, files, material_file, pick, used_materials, work_out
+from recipe import Wrong, expand, family, faults, files, material_file, pick, travel, used_materials, work_out
 
 GOOD = {'recipe': 1, 'name': 'Shelf', 'controls': [{'name': 'Width', 'as': 'W', 'default': .8, 'min': .4, 'max': 1.6, 'unit': 'm'}], 'worked_out': {'inside': '=W-0.036'},
         'parts': {'Board': 'board/Board'}, 'materials': {'Oak': 'oak/Oak'}, 'places': [{'name': 'lid'}],
@@ -62,5 +62,39 @@ class Recipes(unittest.TestCase):
             with self.assertRaisesRegex(Wrong, 'is not what release 1.0.2 holds'): strict()
             put('1.0.3'); big.write_text(body + ' '); put('1.0.3', tag=False)   # file and list both changed after the release
             with self.assertRaisesRegex(Wrong, 'is not what release 1.0.3 holds'): strict()
+    # ---- where things come from
+    HERE = {'board': 'github:someone/board', 'oak': 'github:someone/oak'}
+    def test_uses(self):
+        put = lambda **more: (lambda r: r.update(uses={**self.HERE, **more})); local = {'from': 'assetstudio:building.board@3', 'digest': 'sha256:' + 'a' * 64}
+        for more in ({}, {'board': local}): r = copy.deepcopy(GOOD); put(**more)(r); self.assertEqual(faults(r), [], more)
+        for more, words in (({'board': 'github:someone/board@1.0.0'}, 'leave out the version'), ({'board': 'github:someone/plank'}, 'short name has to be plank'), ({'board': 'someone/board'}, 'start with its source'), ({'board': 5}, 'should be a reference'), ({'board': local['from']}, 'needs its digest'), ({'board': {**local, 'digest': 'sha256:1'}}, '64 letters'), ({'board': {**local, 'path': '/x'}}, 'should be a reference'), ({'board': {'from': 'github:someone/board', 'digest': local['digest']}}, 'leave out the digest'), ({'nail': 'github:someone/nail'}, 'nothing here takes')): self.bad(put(**more), words)
+        self.bad(lambda r: r.update(uses={'oak': self.HERE['oak']}), 'board is not in uses')
+        with tempfile.TemporaryDirectory() as d: r = copy.deepcopy(GOOD); put(board=local)(r); self.assertIn('there is no folder called board. It comes from assetstudio:building.board@3', faults(r, d))
+    def test_uses_have_to_agree(self):
+        with tempfile.TemporaryDirectory() as d:
+            top = Path(d).resolve(); [(top / n).mkdir() for n in ('a', 'b', 'oak')]; oak = lambda c: {'from': 'assetstudio:oak@1', 'digest': 'sha256:' + c * 64}; (top / 'oak/Oak.blend').touch(); (top / 'oak/Board.blend').touch()
+            piece = {'parts': {'Board': 'oak/Board'}, 'pieces': [{'name': 'x', 'part': 'Board'}]}
+            def put(x, y): (top / 'b/B.json').write_text(json.dumps({'recipe': 1, 'name': 'B', 'uses': {'oak': y}, **piece})); (top / 'a/A.json').write_text(json.dumps({'recipe': 1, 'name': 'A', 'uses': {'oak': x, 'b': 'github:someone/b'}, **piece, 'assemblies': [{'name': 'b', 'from': 'b/B'}]}))
+            put(oak('1'), oak('1')); self.assertEqual(len(family(top / 'a/A.json', top)), 2)
+            put(oak('1'), oak('2'))
+            with self.assertRaisesRegex(Wrong, 'only one of them'): family(top / 'a/A.json', top)
+            put(oak('1'), oak('1'))
+            with self.assertRaisesRegex(Wrong, 'other people cannot get'): files(top / 'a/A.json', top, strict=True)
+    # ---- what controls mean
+    def test_choices(self):
+        def side(**more): return lambda r: (r['controls'].append({'name': 'Side', 'as': 'S', 'default': 0, 'min': 0, 'max': 1, **more}), r['pieces'][0].update(show='=S'))
+        two = [{'value': 0, 'name': 'Left', 'id': 'left'}, {'value': 1, 'name': 'Right'}]
+        for more in ({'choices': two, 'id': 'side'}, {'on_off': True}): r = copy.deepcopy(GOOD); side(**more)(r); self.assertEqual(faults(r), [], more)
+        for more, words in (({'choices': two, 'on_off': True}, 'both'), ({'choices': two, 'max': 2}, 'one choice for each'), ({'choices': two[::-1]}, 'in order'), ({'choices': [two[0], {'value': 1, 'name': 'Left'}]}, 'same name'), ({'on_off': True, 'max': 2}, 'from 0 to 1'), ({'on_off': True, 'default': 0.0}, 'whole numbers'), ({'id': 'Side one'}, 'right form')): self.bad(side(**more), words)
+        self.bad(lambda r: r['controls'].extend([{'name': n, 'as': n, 'default': 0, 'min': 0, 'max': 1, 'id': 'same'} for n in 'AB']), 'the id same')
+    def go(self, p, now=0., lo=0, hi=1.): return travel({'name': 'x', **p}, {'name': 'Open', 'as': 'O', 'default': 0., 'min': lo, 'max': hi}, lambda v: {'O': now if v is None else v, 'L': .4})
+    def test_travel(self):
+        self.assertIsNone(self.go({'at': [1, 2, '=L']}))
+        self.assertEqual(self.go({'at': [0, '=-min(O,L)', 1]}, .1), {'kind': 'slide', 'axis': [0, -1, 0], 'unit': 'm', 'from': -.1, 'to': .3})
+        self.assertEqual(self.go({'at': ['=O', 0, 0], 'x': [0, 1, 0], 'y': [-1, 0, 0]})['axis'], [0, -1, 0])   # along its own axes
+        self.assertEqual(self.go({'turn': [0, 0, '=-O*2']}, .25), {'kind': 'turn', 'axis': [0, 0, -1], 'unit': 'rad', 'from': -.5, 'to': 1.5})
+        self.assertEqual(self.go({'turn': [math.pi / 2, 0, '=O']})['axis'], [0, 1, 0])   # standing on end, so up is its own Y
+        for p in ({'at': ['=O', 0, 0], 'turn': ['=O', 0, 0]}, {'turn': ['=O', '=O', 0]}, {'at': ['=cos(O)', '=sin(O)', 0]}, {'at': ['=O', 0, 0], 'scale': [2, 1, 1]}):
+            with self.assertRaises(Wrong): self.go(p)
 
 if __name__ == '__main__': unittest.main()

@@ -9,11 +9,12 @@ import json, os, sys
 import bmesh, bpy
 import numpy as np
 from mathutils import Matrix, Vector
+sys.dont_write_bytecode = True   # the cache would hold folder paths
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.5.2'   # the same as the asset-format release it comes in
+VERSION = '1.6.0'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -24,6 +25,11 @@ def stop(text): raise Wrong(text)
 def safe(where):
     if not inside(where): stop(f'{where} is outside the library')
     return where
+
+
+def words(c):   # what each number of a control means, for Blender to show as a menu. It still stores the number
+    each = [{'value': 0, 'name': 'Off'}, {'value': 1, 'name': 'On'}] if c.get('on_off') else c.get('choices', [])
+    return {'items': [(q.get('id', q['name']), q['name'], '', 0, q['value']) for q in each]} if each else {}
 
 
 def renamed(n, old, new): return new if n == old else f'{new}, {n.removeprefix(old + ", ")}'
@@ -191,7 +197,7 @@ class Assembly:
         recipe = recipes.load(file, self.library, [(p['name'], self.level, self.swap)]); lost = set(p.get('settings', {})) - {c['name'] for c in recipe.get('controls', [])}
         if lost: stop(f'{p["name"]} sets {sorted(lost)}, which {recipe["name"]} does not have')
         if self.level:   # fixed shapes, straight from its recipe
-            a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called).build(scene); a.path = p['from']; self.parts_of.append(a); a.root.parent = holder; self.place_it(a.root, p); return
+            a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called).build(scene); a.path, a.entry = p['from'], p; self.parts_of.append(a); a.root.parent = holder; self.place_it(a.root, p); return
         first = self.load(p['from'], 'collections', recipe['name']); view = bpy.context.view_layer; had = set(bpy.data.collections); scene.collection.children.link(first); first.override_hierarchy_create(scene, view, do_fully_editable=True)
         new = next(c for c in bpy.data.collections if c not in had and c.override_library and c.override_library.reference == first)
         for up in [scene.collection, *(c for c in bpy.data.collections if not c.library)]: [up.children.unlink(c) for c in list(up.children) if c in (first, new)]
@@ -208,7 +214,7 @@ class Assembly:
         todo = [p for p in r.get('pieces', []) if (self.live or self.number(p.get('show', 1))) and p.get('collection') not in out]
         if self.live:
             for c in [*self.controls, {'name': 'Shown', 'default': 1, 'min': 0, 'max': 1, 'about': '0 hides all of it'}]:
-                n = c['name']; self.root[n] = c['default']; self.root.id_properties_ui(n).update(min=c['min'], max=c['max'], soft_min=c['min'], soft_max=c['max'], default=c['default'], description='. '.join(q for q in (c.get('group'), c.get('about')) if q), **({'subtype': UNITS[c.get('unit')]} if isinstance(c['default'], float) else {}))
+                n = c['name']; self.root[n] = c['default']; self.root.id_properties_ui(n).update(min=c['min'], max=c['max'], soft_min=c['min'], soft_max=c['max'], default=c['default'], description='. '.join(q for q in (c.get('group'), c.get('about')) if q), **({'subtype': UNITS[c.get('unit')]} if isinstance(c['default'], float) else {}), **words(c))
                 self.root.property_overridable_library_set(f'["{n}"]', True)   # so changes are kept where this is linked
             if r.get('worked_out') or self.fixed_numbers:
                 self.workings = w = self.empty(f'{self.name}, workings', self.top, .01); w.parent = self.root; w.hide_set(True)
@@ -301,7 +307,18 @@ class Assembly:
             if p.get('cutter') and p['name'] in self.pieces: bpy.data.objects.remove(self.pieces[p['name']])
         for o in self.curves.values():
             if not o.library: bpy.data.objects.remove(o)
+        self.motions()
         if not self.inside: [bpy.data.node_groups.remove(n) for n in list(bpy.data.node_groups) if not n.library]
+
+    def motions(self):   # nothing in a ready-made version follows the controls any more, so each thing that could move says how far
+        def known(v, c):
+            k = {**self.known, **({} if v is None else {c['as']: v})}
+            for n, f in self.r.get('worked_out', {}).items(): k[n] = work_out(f[1:], k) if is_formula(f) else f
+            return k
+        things = [(p, self.places[p['name']]) for p in self.r.get('places', []) if self.places[p['name']].children] + [(p, self.pieces[p['name']]) for p in self.r.get('pieces', []) if p['name'] in self.pieces and not p.get('cutter')] + [(a.entry, a.root) for a in self.parts_of]
+        for p, o in things:
+            got = {c['name']: t for c in self.controls if c.get('motion') for t in [recipes.travel(p, c, lambda v, c=c: known(v, c))] if t}
+            if got: o['motion'] = got
 
     def split(self, o, me, how):   # leaves the points that stay still, and returns the ones that move with a setting
         md = o.modifiers[0]; s = next(s for s in md.node_group.interface.items_tree if s.item_type == 'SOCKET' and s.name == how['setting']); q = getattr(md.properties.inputs, s.identifier); was = q.value; q.value = was + .5; o.update_tag(); bpy.context.view_layer.update(); moved = self.shape(o); q.value = was; o.update_tag(); bpy.context.view_layer.update()
@@ -334,6 +351,7 @@ def main():
     p = argparse.ArgumentParser(prog='compile.py'); p.add_argument('recipe'); p.add_argument('--library'); p.add_argument('--out'); p.add_argument('--make', action='append')
     k = p.parse_args(sys.argv[sys.argv.index('--') + 1:]); BESIDE = os.path.dirname(os.path.abspath(k.recipe)); library = os.path.abspath(k.library or os.path.dirname(BESIDE)); out = os.path.abspath(k.out or BESIDE)
     print('compile.py', VERSION)
+    recipes.family(k.recipe, library, k.make)   # everything inside it is sound too, and agrees on where things come from
     recipe = recipes.load(k.recipe, library, recipes.pick(recipes.read(k.recipe), k.make)); ready = {q['name']: q for q in recipe.get('ready_made', [])}
     for job in k.make or ['adjustable', *(f'{n}:{l}' for n, q in ready.items() for l in q.get('levels', LEVELS))]:
         if job == 'adjustable': make(recipe, library, out); continue
