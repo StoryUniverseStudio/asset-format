@@ -7,17 +7,23 @@ Defines `asset.json`, which says what a 3D asset repository is and which other r
 | File | What it is |
 |---|---|
 | `asset.schema.json` | The rules. **This is the master** |
-| `asset_tool.py` | `check`, `fetch` and `tree`. Uses only Python's standard library and git, plus Blender for part of `check` |
+| `asset_tool.py` | `check`, `fetch`, `tree` and `describe`. Uses only Python's standard library and git, plus Blender for part of `check` |
 | `test_asset_tool.py` | Tests for the tool. Run `python3 test_asset_tool.py` |
 
 ## If you need an asset to work
 
-Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits with 1 if anything is missing or has the wrong version. To read `asset.json` yourself, put every repository in `dependencies.open` beside the asset, at tag `v<version>`, in a folder with the repository's name. Then do the same for what those need. If an `asset.json` has `release_files`, download those from the release `v<version>` too.
+Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits with 1 if anything is missing or has the wrong version. To read `asset.json` yourself, put every repository in `dependencies.open` beside the asset, in a folder with the repository's name. Then do the same for what those need. If several ask for the same one, use the newest version asked for. They must share the first number. If an `asset.json` has `release_files`, download those from the release `v<version>` too.
+
+## To find out what an asset can do
+
+Read `interface` in its `asset.json`: what to link, every setting with its limits, material slots, surface attributes, ready-made sizes and attachment points. Older assets don't have it. `python3 asset_tool.py describe <folder>` works it out from the files.
 
 ## If you write or change an asset.json
 
 - `version` must match the newest git tag, without the `v`.
-- `dependencies.open`: what the Blender files link to. `dependencies.build`: what the scripts load.
+- Point `$schema` to v1.3.0 or later for anything new or rebuilt. That turns on the checks for copies and for `interface`. Only do it once the asset really links to its parts.
+- Run `python3 asset_tool.py describe <folder> --write` after the last change to the Blender files. Write only `attachments` yourself.
+- `dependencies.open`: what the Blender files link to directly. What those link to is found through their own lists. `dependencies.build`: what the scripts load.
 - Use the version that was really used to make the files, not the newest one.
 - Textures and other included work go in `sources`, not in `dependencies`.
 - Files over 50 MB that change with new versions, and any over 100 MB, go in `release_files` and `.gitignore`, and are attached to the GitHub release. `$schema` must then point to v1.1.0 or later.
@@ -26,6 +32,8 @@ Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits w
 
 ## What check can and can't see
 
+- It looks for copies by comparing the names of node groups and materials with what the asset's parts offer, and the points of shapes in the Standard files with theirs. Renamed or altered copies are missed. Parts that aren't beside the asset aren't compared.
+- Only things marked as assets in Blender count as offered.
 - It opens every `.blend` in Blender without running scripts, and lists linked libraries and images.
 - It finds build dependencies by looking for quoted folder names in `source/*.py`. A name that is put together in code is missed.
 - It can only check versions of repositories that are beside the asset. `fetch` downloads one version of each, so some versions are reported as not checked.
@@ -34,6 +42,7 @@ Run `python3 asset_tool.py fetch ../<asset>` and read what it prints. It exits w
 
 - `asset_tool.py` reads its rules from `asset.schema.json`, but understands only the parts of JSON Schema used there now. If you use a new keyword, add it to `problems()` too, and add a test.
 - Files out in the world point to a tagged copy of the schema. Never move a tag. Anything that would make an existing file invalid needs `schema` 2.
+- The two Blender scripts are the texts `SCAN` and `LOOK` in `asset_tool.py`. The tests don't run them, so also try `check` and `describe` on a real model, material and assembly.
 - `fetch` must never change or delete a folder that already exists, must only download from GitHub, and must check every release file's size and checksum before putting it in place.
 
 ## Rules for changes

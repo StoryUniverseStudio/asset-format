@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.2.0/asset.schema.json",
+  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.3.0/asset.schema.json",
   "title": "asset.json, format 1",
   "description": "What a 3D asset repository is, and which other repositories it needs.",
   "type": "object",
@@ -39,6 +39,87 @@
         "build": { "$ref": "#/$defs/repositories", "description": "Needed beside this repository only to rebuild it from its scripts." }
       }
     },
+    "interface": {
+      "type": "object",
+      "required": ["offers"],
+      "additionalProperties": false,
+      "description": "What a program can use and change, read from the Blender files by asset_tool.py describe. Only attachments are written by hand.",
+      "properties": {
+        "offers": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Everything to link from this repository, apart from the ready-made versions.",
+          "items": {
+            "type": "object",
+            "required": ["name", "kind", "file"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "kind": { "enum": ["node_group", "collection", "object", "material"] },
+              "file": { "$ref": "#/$defs/blend" },
+              "settings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "type"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": { "type": "string", "minLength": 1 },
+                    "type": { "enum": ["number", "integer", "boolean", "choice", "text", "vector", "object", "other"] },
+                    "unit": { "enum": ["m", "rad", "factor"] },
+                    "default": { "description": "In the unit above." },
+                    "min": { "type": "number" },
+                    "max": { "type": "number" },
+                    "choices": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+                    "description": { "type": "string", "minLength": 1 }
+                  }
+                }
+              },
+              "slots": { "$ref": "#/$defs/names", "description": "The materials it takes." },
+              "attributes": { "$ref": "#/$defs/names", "description": "For a shape, what it writes on its surface for materials to use. For a material, what it reads." }
+            }
+          }
+        },
+        "ready_made": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "level"],
+            "additionalProperties": false,
+            "properties": {
+              "file": { "$ref": "#/$defs/blend" },
+              "level": { "type": "string", "minLength": 1, "description": "Such as Hero, Standard, Background, 4K or 1K." },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "size"],
+                  "additionalProperties": false,
+                  "properties": { "name": { "type": "string", "minLength": 1 }, "size": { "$ref": "#/$defs/point", "description": "X, Y and Z, in metres." } }
+                }
+              }
+            }
+          }
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Places where other things join on. Written by hand.",
+          "items": {
+            "type": "object",
+            "required": ["name", "location"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "of": { "type": "string", "minLength": 1, "description": "Which of the offers it is on, if there are several." },
+              "location": { "$ref": "#/$defs/point", "description": "From the origin, in metres, with every setting at its default." },
+              "direction": { "$ref": "#/$defs/point", "description": "Which way it points, out of the asset." },
+              "moves_with": { "$ref": "#/$defs/names", "description": "The settings that change the location." },
+              "description": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
     "release_files": {
       "type": "object",
       "description": "Files too big for git, attached to the GitHub release of this version. The key is where the file belongs in this repository.",
@@ -72,9 +153,12 @@
   },
   "$defs": {
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
+    "blend": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.()-]*\\.blend$" },
+    "names": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "point": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
     "repositories": {
       "type": "object",
-      "description": "GitHub owner/name, and the exact version that was used.",
+      "description": "GitHub owner/name, and the version it was made and tested with. A later version with the same first number works too.",
       "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" },
       "additionalProperties": { "$ref": "#/$defs/version" }
     }

@@ -32,6 +32,17 @@ class Format(unittest.TestCase):
         for n in ('wood', '../wood', 'someone/..', 'someone/../x', '-x/wood', 'someone/-wood', 'someone/wood\n', 'a/b/c'): self.assertTrue(self.bad(dependencies={'open': {n: '1.0.0'}}), n)
         for v in ('*', '^1.0.0', 'main', '--upload-pack=x', ''): self.assertTrue(self.bad(dependencies={'open': {'someone/wood': v}}), v)
 
+    def test_interface(self):
+        thing = {'name': 'Box', 'kind': 'node_group', 'file': 'Box.blend', 'settings': [{'name': 'Width', 'type': 'number', 'unit': 'm', 'default': .5, 'min': 0, 'max': 2.5}, {'name': 'Lid', 'type': 'choice', 'default': 'Flat', 'choices': ['Flat', 'Domed']}], 'slots': ['Wood'], 'attributes': ['wear']}
+        ok = {'offers': [thing], 'ready_made': [{'file': 'Box - Hero.blend', 'level': 'Hero', 'items': [{'name': 'Box', 'size': [1, .5, .2]}]}], 'attachments': [{'name': 'Lid', 'location': [0, 0, .2], 'direction': [0, 0, 1], 'moves_with': ['Width']}]}
+        self.assertEqual(self.bad(interface=ok), [])
+        for c in ({'offers': 1}, {'offers': []}, *({'offers': [{**thing, **x}]} for x in ({'file': '../a.blend'}, {'kind': 'mesh'}, {'settings': [{'name': 'a', 'type': 'float'}]}, {'settings': [{'name': 'a', 'type': 'number', 'min': '0'}]}, {'settings': [{'name': 'a', 'type': 'number', 'min': True}]}, {'slots': ['a', 'a']})), {'attachments': [{'name': 'a', 'location': [0, 0]}]}, {'attachments': [{'name': 'a', 'location': [0, 0, 0, 0]}]}, {'colour': 1}): self.assertTrue(self.bad(interface={**ok, **c}), c)
+        self.assertTrue(self.bad(interface={}))
+    def test_pretty(self): d = {**GOOD, 'tags': ['a'] * 80}; self.assertEqual(json.loads(T.pretty(d)), d); self.assertLess(max(map(len, T.pretty(d).splitlines())), 141)
+    def test_which_format(self):
+        for v, want in (('v1.2.0', False), ('v1.3.0', True), ('v1.10.1', True), ('v2.0.0', True)): self.assertEqual(T.follows_links({'$schema': f'https://example.com/{v}/asset.schema.json'}), want, v)
+        self.assertFalse(T.follows_links({}))
+
 class Folders(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.TemporaryDirectory(); self.top = Path(self.t.name).resolve(); self.addCleanup(self.t.cleanup); self.real = T.used_by_files; self.addCleanup(lambda: setattr(T, 'used_by_files', self.real))
@@ -49,7 +60,7 @@ class Folders(unittest.TestCase):
         return c, o.getvalue()
     def edit(self, **change): d = {**GOOD, **change}; (self.top / 'box/asset.json').write_text(json.dumps(d)); self.save('box', 'v' + d['version'])
     def expect(self, text): c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 1, o); self.assertIn(text, o)
-    def test_good(self): self.assertEqual(self.run_(T.check, [self.top / 'box']), (0, 'ok   box\n'))
+    def test_good(self): self.assertEqual(self.run_(T.check, [self.top / 'box']), (0, 'ok   box\n     . it uses a format older than 1.3.0, so copies of its parts were not looked for\n'))
     def test_unlisted_link(self): self.links.append(str(self.top / 'nail/nail.blend')); self.expect('files open nail')
     def test_unused_link(self): self.links.clear(); self.expect('no file uses it')
     def test_missing_file(self): self.links.append(str(self.top / 'box/gone.png')); self.expect('missing file, gone.png')
@@ -67,6 +78,32 @@ class Folders(unittest.TestCase):
     def test_fetch_leaves_folders_alone(self):
         self.assertEqual(self.run_(T.walk, self.top / 'box', True, True)[0], 0); w = self.top / 'wood'; (w / 'asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'wood', 'version': '3.0.0'})); before = (w / 'asset.json').read_bytes()
         c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1); self.assertIn('version 3.0.0 is already there', o); self.assertEqual((w / 'asset.json').read_bytes(), before)
+    NEW = {'$schema': 'https://example.com/v1.3.0/asset.schema.json'}; FACE = {'offers': [{'name': 'Box', 'kind': 'collection', 'file': 'box.blend', 'settings': [{'name': 'Width', 'type': 'number'}]}]}
+    def seen(self, **change): old = T.look; self.addCleanup(lambda: setattr(T, 'look', old)); T.look = lambda folders: {str(f): {'faults': [], 'notes': [], 'interface': self.FACE, **change} for f in folders}
+    def test_described(self): self.seen(); self.edit(version='1.0.1', interface=self.FACE, **self.NEW); self.assertEqual(self.run_(T.check, [self.top / 'box']), (0, 'ok   box\n'))
+    def test_not_described(self): self.seen(); self.edit(version='1.0.1', **self.NEW); self.expect('has no interface')
+    def test_described_wrongly(self): self.seen(); self.edit(version='1.0.1', interface={'offers': [{**self.FACE['offers'][0], 'slots': ['Wood']}]}, **self.NEW); self.expect('does not match the Blender files')
+    def test_copy(self): self.seen(faults=['it holds a copy of x']); self.edit(version='1.0.1', interface=self.FACE, **self.NEW); self.expect('holds a copy')
+    def test_attachment(self):
+        self.seen(); a = {'name': 'Lid', 'location': [0, 0, 1], 'moves_with': ['Width']}; self.edit(version='1.0.1', interface={**self.FACE, 'attachments': [a]}, **self.NEW); self.assertEqual(self.run_(T.check, [self.top / 'box'])[0], 0)
+        self.edit(version='1.0.2', interface={**self.FACE, 'attachments': [{**a, 'moves_with': ['Height']}]}, **self.NEW); self.expect('not a setting')
+        self.edit(version='1.0.3', interface={**self.FACE, 'attachments': [{**a, 'of': 'Bag'}]}, **self.NEW); self.expect('not in offers')
+    def test_part_moved_on(self):
+        self.seen(); (self.top / 'nail/asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'nail', 'version': '3.0.0', 'repository': 'https://github.com/someone/nail'})); self.save('nail', 'v3.0.0'); self.edit(version='1.0.1', interface=self.FACE, **self.NEW); self.expect('nail is now version 3.0.0')
+    def test_link_through_a_part(self):   # box opens wood, and wood opens oil
+        self.make('oil'); (self.top / 'wood/asset.json').write_text(json.dumps({**GOOD, 'name': 'wood', 'version': '1.0.1', 'repository': 'https://github.com/someone/wood', 'dependencies': {'open': {'someone/oil': '1.0.0'}}})); self.save('wood', 'v1.0.1'); self.links.append(str(self.top / 'oil/oil.blend')); c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 0, o)
+    def wants(self, *versions):   # parts that want different versions of oil, none of it downloaded yet
+        old = T.about, T.subprocess.run; self.addCleanup(lambda: (setattr(T, 'about', old[0]), setattr(T.subprocess, 'run', old[1]))); got = []; T.about = lambda n, v: {**GOOD, 'dependencies': {}, 'name': 'oil', 'version': v}
+        for i, v in enumerate(versions): self.make(f'p{i}', dependencies={'open': {'someone/oil': v}})
+        self.edit(version='1.0.1', dependencies={'open': {f'someone/p{i}': '1.0.0' for i in range(len(versions))}})
+        def run(a, **k):
+            if 'clone' in a: got.append(a[a.index('--branch') + 1]); return subprocess.CompletedProcess(a, 0, '', '')
+            return old[1](a, **k)
+        T.subprocess.run = run; return *self.run_(T.walk, self.top / 'box', False, True), got
+    def test_newest_wanted(self): c, o, got = self.wants('1.0.0', '1.10.0', '1.2.0'); self.assertEqual((c, got), (0, ['v1.10.0']), o)
+    def test_wants_do_not_fit(self): c, o, got = self.wants('1.0.0', '2.0.0'); self.assertEqual((c, got), (1, []), o); self.assertIn('CONFLICT', o)
+    def test_there_and_newer(self): (self.top / 'wood/asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'wood', 'version': '1.4.0'})); c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 0, o); self.assertIn('works too', o)
+    def test_there_and_older(self): self.edit(version='1.0.1', dependencies={'open': {'someone/wood': '1.5.0'}}); c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1, o); self.assertIn('version 1.0.0 is already there', o)
     def big(self, body=b'hello', real=b'hello', git=False):   # box has one file in its release
         old = T.RELEASES; self.addCleanup(lambda: setattr(T, 'RELEASES', old)); host = self.top / 'host'; host.mkdir(); (host / 'Box.-.Hero.blend').write_bytes(real); T.RELEASES = host.as_uri() + '/{2}'
         if not git: (self.top / 'box/.gitignore').write_text('Box - Hero.blend')

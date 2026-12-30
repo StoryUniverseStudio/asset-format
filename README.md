@@ -14,14 +14,15 @@ git clone https://github.com/StoryUniverseStudio/strongbox.git
 python3 asset-format/asset_tool.py fetch strongbox
 ```
 
-This puts the repositories that Strongbox needs in folders beside it, at the exact versions it was made with. It never changes a folder that is already there. If one has a different version, it tells you.
+This puts the repositories that Strongbox needs in folders beside it, at versions that work together. It never changes a folder that is already there. If one is too old, or too different, it tells you.
 
 | Command | What it does |
 |---|---|
 | `fetch FOLDER` | Downloads what the asset needs to open |
 | `fetch FOLDER --build` | Also downloads what it needs to be rebuilt from its scripts |
 | `tree FOLDER` | Shows what it needs, without downloading anything. Takes `--build` too |
-| `check FOLDER...` | Checks `asset.json` against the format, the git tags, the Blender files and the build scripts |
+| `check FOLDER...` | Checks `asset.json` against the format, the git tags, the Blender files and the build scripts. Also looks for copies of parts that should be links |
+| `describe FOLDER` | Shows what the Blender files offer, for the `interface` entry. With `--write`, puts it in `asset.json` |
 
 ## The file
 
@@ -29,7 +30,7 @@ This puts the repositories that Strongbox needs in folders beside it, at the exa
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.2.0/asset.schema.json",
+  "$schema": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.3.0/asset.schema.json",
   "schema": 1,
   "name": "strongbox",
   "title": "Strongbox",
@@ -61,6 +62,7 @@ This puts the repositories that Strongbox needs in folders beside it, at the exa
 | `thumbnail` | No | A small square picture, explained below. New in 1.2.0 |
 | `blender` | No | `tested` is the version it was made and tested in |
 | `dependencies` | No | `open` and `build`, explained below |
+| `interface` | From 1.3.0 | What programs can use and change, explained below. New in 1.3.0 |
 | `release_files` | No | Files too big for git, explained below. New in 1.1.0 |
 | `sources` | No | Other people's work that is included, such as textures, with `title`, `url` and `license`, and optionally `author` and `download` |
 | `x-` anything | No | Your own additions. Tools ignore them |
@@ -69,14 +71,64 @@ The exact rules are in [asset.schema.json](asset.schema.json), a [JSON Schema](h
 
 ## Dependencies
 
-- **`open`** is needed to open the files properly, such as a material that is linked and not copied.
+- **`open`** is needed to open the files properly. It's every repository that the Blender files link to.
 - **`build`** is only needed to rebuild the files from their scripts. Most people never need it.
 - **Something can be in both,** with the same version.
-- **Versions are exact.** Each is the version that was really used, so a newer one might work but isn't promised to.
+- **The version is the one it was made and tested with.** Later versions with the same first number work too, so 1.4.0 can stand in for 1.0.0, but 2.0.0 can't.
+- **One version of each is used.** If two things ask for different ones, `fetch` gets the newest that was asked for. If their first numbers differ, it stops and tells you.
 - **List direct dependencies only.** Tools follow the `open` lists of whatever they find. They don't follow `build` lists any further, because parts come ready-made.
 - **All the repositories go side by side,** in folders with their own names.
 
 Only GitHub repositories are supported for now.
+
+## Links, not copies
+
+Each shape and material lives in one repository, and everything else links to it. This is so for every type of asset, from a hinge to a whole room.
+
+- **Link to a part's node group** and give each object its own settings. The settings are stored with the object, so one part can be used at many sizes.
+- **Link to an assembly's collection** and make it a library override. All its settings can then still be changed.
+- **Keep only what is new:** positions, settings, drivers, and shapes that no other repository has. A ready-made shape that a part already has at that size is linked too.
+- **Let settings be changed from outside.** Blender only saves changes to the custom properties of a linked assembly if they are marked as library overridable.
+- **Use relative paths** to the folders beside it, such as `//../metal-strap/Metal strap.blend`.
+
+`check` tests this for assets that use version 1.3.0 or later of this format. It finds copied node groups, copied materials, and copied shapes in the Standard files. A copy that was changed or renamed is missed.
+
+**Because links follow the part,** a new version of a part changes everything that uses it. So within one first number, keep names, settings, slots, origins and the normal look the same, and add new settings switched off. Anything else needs a new first number, such as 2.0.0.
+
+## Interface
+
+This lets a program find out what it can use and change, without opening Blender:
+
+```json
+"interface": {
+  "offers": [
+    {
+      "name": "Metal hinge",
+      "kind": "node_group",
+      "file": "Metal hinge.blend",
+      "settings": [
+        { "name": "Angle", "type": "number", "unit": "rad", "default": 3.14159, "min": 0.0, "max": 6.28319 },
+        { "name": "End 1", "type": "choice", "default": "Leaf", "choices": ["Square", "Rounded", "Pointed", "Leaf"] }
+      ],
+      "slots": ["Metal"],
+      "attributes": ["UVMap", "cavity", "wear"]
+    }
+  ],
+  "ready_made": [
+    { "file": "Metal hinge - Hero.blend", "level": "Hero", "items": [{ "name": "Butt hinge 40", "size": [0.04, 0.0445, 0.0062] }] }
+  ],
+  "attachments": [
+    { "name": "Pin", "location": [0, 0, 0], "direction": [0, 1, 0] }
+  ]
+}
+```
+
+- **`offers`** is everything to link to: node groups, collections, objects and materials.
+- **`settings`** have a type, the starting value and the limits. Units are `m`, `rad`, or `factor` for 0 to 1.
+- **`slots`** are the materials a shape takes. **`attributes`** are what a shape writes on its surface, or what a material reads. If the names match, they work together.
+- **`ready_made`** lists the files with fixed shapes or smaller textures, and the sizes in metres.
+- **`attachments`** are places where other things join on. The location is with every setting at its starting value. `moves_with` lists the settings that change it, and `of` says which offer it's on.
+- **Don't write it by hand,** apart from `attachments`. Run `describe --write`, which leaves those alone. `check` fails if the rest doesn't match the files.
 
 ## Big files
 
@@ -133,6 +185,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.3.0:** adds `interface` and `describe`. Assets link to their parts instead of copying them, and `check` looks for copies. `fetch` picks versions that work together, where it used to need an exact match
 - **1.2.0:** adds `tags` and `thumbnail`
 - **1.1.0:** adds `release_files`, for files too big for git
 - **1.0.1:** `check` no longer fails a part because `fetch` downloaded only one version of it

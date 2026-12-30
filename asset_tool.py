@@ -4,6 +4,7 @@
   asset_tool.py check FOLDER...            check asset.json against the format, the git tags and the files
   asset_tool.py fetch FOLDER [--build]     download what an asset needs, into folders beside it
   asset_tool.py tree FOLDER [--build]      show what an asset needs, without downloading anything
+  asset_tool.py describe FOLDER [--write]  show the interface entry its Blender files give, or write it into asset.json
 
 --build includes what is only needed to rebuild it from its scripts.
 Set BLENDER to the Blender program if the check can't find it.
@@ -16,8 +17,8 @@ SCHEMA = json.loads((Path(__file__).resolve().parent / 'asset.schema.json').read
 def problems(value, rule=SCHEMA, at='asset.json'):
     """The parts of JSON Schema that asset.schema.json uses, so nothing needs installing."""
     if '$ref' in rule: rule = {**SCHEMA['$defs'][rule['$ref'].rsplit('/', 1)[1]], **{k: v for k, v in rule.items() if k != '$ref'}}
-    kind = {'object': dict, 'array': list, 'string': str, 'integer': int}.get(rule.get('type'))
-    if kind and (not isinstance(value, kind) or kind is int and isinstance(value, bool)): return [f"{at} should be {rule['type']}"]
+    kind = {'object': dict, 'array': list, 'string': str, 'integer': int, 'number': (int, float)}.get(rule.get('type'))
+    if kind and (not isinstance(value, kind) or kind in (int, (int, float)) and isinstance(value, bool)): return [f"{at} should be {'an' if rule['type'][0] in 'aio' else 'a'} {rule['type']}"]
     out = []
     if 'const' in rule and (value != rule['const'] or isinstance(value, bool)): out.append(f"{at} should be {rule['const']!r}")
     if 'enum' in rule and value not in rule['enum']: out.append(f"{at} should be one of {', '.join(rule['enum'])}")
@@ -27,6 +28,7 @@ def problems(value, rule=SCHEMA, at='asset.json'):
         if 'pattern' in rule and not re.search(rule['pattern'].replace('$', r'\Z'), value): out.append(f'{at} is not in the right form: {value!r}')
     if isinstance(value, list):
         if len(value) < rule.get('minItems', 0): out.append(f'{at} is empty')
+        if len(value) > rule.get('maxItems', len(value)): out.append(f'{at} has too many entries')
         if rule.get('uniqueItems') and any(v in value[:i] for i, v in enumerate(value)): out.append(f'{at} has the same thing twice')
         for i, v in enumerate(value): out += problems(v, rule.get('items', {}), f'{at}[{i}]')
     if isinstance(value, dict):
@@ -140,8 +142,193 @@ def used_by_files(folders):
         if done.returncode or not result.exists(): sys.exit('Blender could not read the files:\n' + done.stdout[-800:] + done.stderr[-800:])
         return json.loads(result.read_text())
 
+LOOK = r"""
+import bpy, hashlib, json, os, re, sys
+import numpy as np
+args = sys.argv[sys.argv.index('--') + 1:]; jobs = json.load(open(args[0])); out = {}
+base = lambda n: re.sub(r'\.\d{3}$', '', n); num = lambda v: round(float(v), 5) + 0.
+UNIT = {'DISTANCE': 'm', 'ANGLE': 'rad', 'FACTOR': 'factor'}
+
+def openit(f): bpy.ops.wm.open_mainfile(filepath=f, load_ui=False, use_scripts=False)
+
+def marked(f):   # what a file offers as its own. Copies of other assets' parts are not marked
+    with bpy.data.libraries.load(f, link=True, assets_only=True) as (a, b): return {k: list(getattr(a, k)) for k in ('node_groups', 'materials', 'objects', 'collections')}
+
+def choices(group, name, seen=()):   # the words a menu setting offers, found by following it to the switch that uses it
+    if group in seen: return []
+    todo = [s for n in group.nodes if n.bl_idname == 'NodeGroupInput' for s in n.outputs if s.name == name]
+    while todo:
+        for l in todo.pop().links:
+            n = l.to_node
+            if n.bl_idname == 'NodeReroute': todo.append(n.outputs[0])
+            elif hasattr(n, 'enum_items'): return [i.name for i in n.enum_items]
+            elif n.bl_idname == 'GeometryNodeGroup' and n.node_tree:
+                got = choices(n.node_tree, l.to_socket.name, (*seen, group))
+                if got: return got
+    return []
+
+def limits(e, lo, hi, whole):
+    for k, v in (('min', lo), ('max', hi)):
+        if v is not None and abs(v) < (2147483647 if whole else 1e30): e[k] = int(v) if whole else num(v)
+
+def of_group(g):
+    kinds = {'Float': 'number', 'Int': 'integer', 'Bool': 'boolean', 'Menu': 'choice', 'String': 'text', 'Vector': 'vector', 'Object': 'object'}; settings, slots = [], []
+    for s in g.interface.items_tree:
+        if s.item_type != 'SOCKET' or s.in_out != 'INPUT': continue
+        k = s.socket_type.replace('NodeSocket', '')
+        if k == 'Geometry': continue
+        if k == 'Material': slots.append(s.name); continue
+        e = {'name': s.name, 'type': kinds.get(k, 'other')}; u = UNIT.get(getattr(s, 'subtype', ''))
+        if u: e['unit'] = u
+        v = getattr(s, 'default_value', None)
+        if k == 'Vector': e['default'] = [num(x) for x in v]
+        elif k == 'Float': e['default'] = num(v)
+        elif k in ('Int', 'Bool', 'Menu', 'String') and v is not None: e['default'] = v
+        if k in ('Float', 'Int'): limits(e, s.min_value, s.max_value, k == 'Int')
+        if k == 'Menu' and choices(g, s.name): e['choices'] = choices(g, s.name)
+        if s.description: e['description'] = s.description
+        settings.append(e)
+    return settings, slots
+
+def of_control(o):
+    settings = []
+    for k in o.keys():
+        if k.startswith('_'): continue
+        v = o[k]; ui = o.id_properties_ui(k).as_dict() if isinstance(v, (int, float, str)) else {}; e = {'name': k, 'type': 'boolean' if isinstance(v, bool) else 'integer' if isinstance(v, int) else 'number' if isinstance(v, float) else 'text' if isinstance(v, str) else 'other'}; u = UNIT.get(ui.get('subtype'))
+        if u: e['unit'] = u
+        if e['type'] != 'other': e['default'] = num(v) if isinstance(v, float) else v
+        if e['type'] in ('number', 'integer'): limits(e, ui.get('min'), ui.get('max'), e['type'] == 'integer')
+        if ui.get('items'): e['choices'] = [i[1] for i in ui['items']]
+        if ui.get('description'): e['description'] = ui['description']
+        settings.append(e)
+    return settings
+
+def size(obs):
+    lo, hi = np.full(3, np.inf), np.full(3, -np.inf); dg = bpy.context.evaluated_depsgraph_get()
+    for o in obs:
+        if o.type != 'MESH' or o.hide_render: continue
+        e = o.evaluated_get(dg); m = e.to_mesh(); p = np.empty(len(m.vertices) * 3, 'f'); m.vertices.foreach_get('co', p); e.to_mesh_clear()
+        if len(p): q = p.reshape(-1, 3) @ np.array(e.matrix_world)[:3, :3].T + np.array(e.matrix_world)[:3, 3]; lo, hi = np.minimum(lo, q.min(0)), np.maximum(hi, q.max(0))
+    return [round(float(v), 4) + 0. for v in hi - lo] if np.isfinite(lo).all() else None
+
+def shape(m):   # the same number for the same points in the same order
+    p = np.empty(len(m.vertices) * 3, 'f'); m.vertices.foreach_get('co', p); return hashlib.sha256(np.array([len(m.polygons)], 'i').tobytes() + (np.round(p, 6) + 0.).tobytes()).hexdigest()
+
+def shapes(): return {m.name: shape(m) for m in bpy.data.meshes if not m.library and len(m.vertices) > 8}
+
+seen = {}
+blends = lambda d: sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith('.blend') and not f.startswith('._'))
+def offered(d):   # the node groups and materials a part offers
+    if d not in seen: seen[d] = {(w, n) for f in blends(d) for a in [marked(f)] for w, k in (('node group', 'node_groups'), ('material', 'materials')) for n in a[k]}
+    return seen[d]
+
+made = {}
+def part(d):   # the shapes in a part's Standard files
+    if d not in made:
+        made[d] = set()
+        for f in blends(d):
+            if f.endswith(' - Standard.blend'): openit(f); made[d] |= set(shapes().values())
+    return made[d]
+
+for job in jobs:
+    d, title, kind, parts = job['folder'], job['title'], job['type'], job['parts']; r = out[d] = {'faults': [], 'notes': [], 'interface': None}; bad = r['faults'].append
+    files = sorted((f for f in os.listdir(d) if f.endswith('.blend') and not f.startswith('._')), key=lambda f: (' - ' in f, len(f), f))
+    if not files: bad('there is no Blender file'); continue
+    offers = {f: marked(os.path.join(d, f)) for f in files}; got = r['interface'] = {'offers': []}; mine = {('node group', n) for a in offers.values() for n in a['node_groups']} | {('material', n) for a in offers.values() for n in a['materials']}
+    for f in files:
+        if ' - ' in f: continue   # a ready-made version
+        openit(os.path.join(d, f)); dg = bpy.context.evaluated_depsgraph_get()
+        for n in sorted(offers[f]['node_groups']):
+            g = bpy.data.node_groups[n]; settings, slots = of_group(g); wrote = set()
+            for x in bpy.data.objects:
+                if x.type == 'MESH' and any(m.type == 'NODES' and m.node_group == g for m in x.modifiers): e = x.evaluated_get(dg); m = e.to_mesh(); wrote |= {a.name for a in m.attributes if not a.is_internal and a.name not in ('position', 'material_index', 'sharp_face', 'sharp_edge', 'crease_edge', 'custom_normal')}; e.to_mesh_clear()
+            got['offers'].append({'name': n, 'kind': 'node_group', 'file': f, 'settings': settings, 'slots': slots, 'attributes': sorted(wrote)})
+        for n in sorted(offers[f]['collections']):
+            o = bpy.data.objects.get(n); settings = of_control(o) if o else []; got['offers'].append({'name': n, 'kind': 'collection', 'file': f, 'settings': settings})
+            fixed = [s['name'] for s in settings if not o.is_property_overridable_library(f'["{s["name"]}"]')]
+            if fixed: bad(f'{len(fixed)} settings of {n} are not library overridable, so changes made where it is linked are lost on saving: ' + ', '.join(fixed[:4]) + (' ...' if len(fixed) > 4 else ''))
+        for n in sorted(offers[f]['objects']): got['offers'].append({'name': n, 'kind': 'object', 'file': f})
+        for n in sorted(offers[f]['materials']):
+            trees = [t for t in [bpy.data.materials[n].node_tree] if t]; reads = set()
+            for t in trees:   # the list grows while groups inside groups are found
+                for x in t.nodes:
+                    if x.bl_idname == 'ShaderNodeAttribute' and x.attribute_name: reads.add(x.attribute_name)
+                    if x.bl_idname == 'ShaderNodeGroup' and x.node_tree and x.node_tree not in trees: trees.append(x.node_tree)
+            got['offers'].append({'name': n, 'kind': 'material', 'file': f, 'attributes': sorted(reads)})
+    got['offers'] = [{k: v for k, v in x.items() if v != []} for x in got['offers']]
+    if not got['offers']: bad('nothing in its adjustable files is marked as an asset'); r['interface'] = None
+    owners = {}
+    for p in job['all']:
+        for x in offered(p): owners.setdefault(x, os.path.basename(p))
+    copies, same = {}, {}; [part(p) for p in parts]
+    for f in files:
+        openit(os.path.join(d, f)); level = os.path.splitext(f)[0].rsplit(' - ', 1)
+        if len(level) == 2 and r['interface']:
+            e = {'file': f, 'level': level[1]}
+            if kind != 'material': e['items'] = [{'name': n, 'size': s} for n in sorted(offers[f]['collections'] or offers[f]['objects']) for s in [size(bpy.data.collections[n].all_objects if offers[f]['collections'] else [bpy.data.objects[n]])] if s]
+            got.setdefault('ready_made', []).append(e)
+        for word, col in (('node group', bpy.data.node_groups), ('material', bpy.data.materials)):
+            for x in col:
+                k = word, base(x.name)
+                if not x.library and k in owners and k not in mine: copies.setdefault((owners[k], f'the {word} {k[1]}'), set()).add(f)
+        if f.endswith(' - Standard.blend'):
+            sh = shapes(); n = len(sh) - len(set(sh.values()))
+            if n: r['notes'].append(f'{f} stores {n} shapes that are the same as another one in it')
+            for p in parts:
+                for k, v in sh.items():
+                    if v in part(p): same.setdefault(os.path.basename(p), {}).setdefault(k, set()).add(f)
+    for p, ks in same.items(): copies[p, f'{len(ks)} of the ready-made shapes, such as {min(ks)}'] = set().union(*ks.values())
+    for (p, what), fs in sorted(copies.items()): bad(f'it holds a copy of {what}, from {p}, and should link to it ({len(fs)} file{"s" * (len(fs) > 1)})')
+json.dump(out, open(args[1], 'w'))
+"""
+
+def follows_links(data):
+    """From format 1.3.0, an asset links to its parts instead of copying them, and describes itself."""
+    m = re.search(r'/v(\d+)\.(\d+)\.\d+/asset\.schema\.json$', data.get('$schema', '')); return bool(m) and (int(m[1]), int(m[2])) >= (1, 3)
+
+def look(folders):
+    """What each asset offers, and any copies of its parts that it holds. Returns None without Blender."""
+    exe = blender(); jobs = []
+    if not exe: return None
+    for r in folders:
+        data = read(r)[0]; near = [r.parent / n.split('/')[1] for n in sorted(needs(data, True))]; jobs.append({'folder': str(r), 'title': data['title'], 'type': data['type'], 'parts': [str(p) for p in near if p.is_dir()], 'all': [str(r.parent / n) for n in sorted(reachable(r, data, True) - {r.name}) if (r.parent / n).is_dir()]})
+    if not jobs: return {}
+    with tempfile.TemporaryDirectory() as d:
+        script, ask, result = Path(d) / 'look.py', Path(d) / 'in.json', Path(d) / 'out.json'; script.write_text(LOOK); ask.write_text(json.dumps(jobs))
+        done = subprocess.run([exe, '-b', '--factory-startup', '--python-exit-code', '1', '-P', str(script), '--', str(ask), str(result)], capture_output=True, text=True)
+        if done.returncode or not result.exists(): sys.exit('Blender could not describe the files:\n' + done.stdout[-800:] + done.stderr[-800:])
+        return json.loads(result.read_text())
+
+def reachable(folder, data, build=False):
+    """Every repository that comes with what it opens, or with what it is built from too. A linked part brings its own links with it."""
+    out, queue = set(), [n.split('/')[1] for n in needs(data, build)]
+    while queue:
+        n = queue.pop()
+        if n in out: continue
+        out.add(n); there = read(folder.parent / n)[0]; queue += [x.split('/')[1] for x in needs(there, build)] if there else []
+    return out
+
+def pretty(v, at=0, width=140):
+    """JSON with short things on one line."""
+    line = json.dumps(v, ensure_ascii=False)
+    if not isinstance(v, (dict, list)) or at and len(line) + at <= width: return line
+    pad = ' ' * (at + 2); rows = [pad + (json.dumps(k, ensure_ascii=False) + ': ' + pretty(x, at + 2, width)) for k, x in v.items()] if isinstance(v, dict) else [pad + pretty(x, at + 2, width) for x in v]
+    return ('{' if isinstance(v, dict) else '[') + '\n' + ',\n'.join(rows) + '\n' + ' ' * at + ('}' if isinstance(v, dict) else ']')
+
+def describe(folder, write):
+    r = Path(folder).resolve(); data, bad = read(r)
+    if bad: sys.exit(f'{r.name}: ' + '; '.join(bad))
+    seen = look([r])
+    if seen is None: sys.exit('Blender was not found. Set BLENDER to the program.')
+    seen = seen[str(r)]; [print(f'- {b}', file=sys.stderr) for b in seen['faults']]; [print(f'. {b}', file=sys.stderr) for b in seen['notes']]
+    if not seen['interface']: return 1
+    new = dict(seen['interface']); kept = data.get('interface', {}).get('attachments')
+    if kept: new['attachments'] = kept
+    if not write: print(pretty(new)); return 0
+    data['interface'] = new; (r / 'asset.json').write_text(pretty(data) + '\n', encoding='utf-8'); print(f'wrote interface in {r.name}/asset.json'); return 0
+
 def check(folders):
-    folders = [Path(f).resolve() for f in folders]; seen = used_by_files(folders); bad_total = 0
+    folders = [Path(f).resolve() for f in folders]; seen = used_by_files(folders); bad_total = 0; abouts = {f: read(f) for f in folders}; looked = look([f for f, (d, b) in abouts.items() if d and not b and follows_links(d)])
     for r in folders:
         data, bad = read(r); notes = []
         if data and not bad:
@@ -177,8 +364,17 @@ def check(folders):
                             if t.is_relative_to(r): continue
                             if t.is_relative_to(r.parent): need.add(t.relative_to(r.parent).parts[0])
                             else: bad.append(f'{Path(f).name} points outside the asset folders, to {t.name}')
-                bad += [f'files open {n}, but dependencies.open does not list it' for n in sorted(need - set(short['open']))]
+                bad += [f'files open {n}, but dependencies.open does not list it' for n in sorted(need - reachable(r, data))]
                 bad += [f'dependencies.open lists {n}, but no file uses it' for n in sorted(set(short['open']) - need)]
+            # links and interface
+            told = data.get('interface')
+            if told:
+                names = {s['name'] for o in told['offers'] for s in o.get('settings', [])}; bad += [f"attachment {a['name']} is on {a['of']}, which is not in offers" for a in told.get('attachments', []) if 'of' in a and a['of'] not in {o['name'] for o in told['offers']}]; bad += [f"attachment {a['name']} moves with {n}, which is not a setting" for a in told.get('attachments', []) for n in a.get('moves_with', []) if n not in names]
+            if not follows_links(data): notes.append('it uses a format older than 1.3.0, so copies of its parts were not looked for')
+            elif looked is not None:
+                saw = looked[str(r)]; bad += saw['faults']; notes += saw['notes']
+                if not told: bad.append('it has no interface. Run asset_tool.py describe --write')
+                elif saw['interface'] and {k: v for k, v in told.items() if k != 'attachments'} != saw['interface']: bad.append('interface does not match the Blender files. Run asset_tool.py describe --write')
             # what the scripts mention
             code = '\n'.join(p.read_text(encoding='utf-8') for p in sorted((r / 'source').glob('*.py')) if not p.name.startswith('._')) if (r / 'source').is_dir() else ''
             near = {p.name for p in r.parent.iterdir() if p.is_dir() and not p.name.startswith('.')} | set(short['build']); near.discard(r.name)
@@ -191,6 +387,8 @@ def check(folders):
                 if not (d / '.git').exists(): notes.append(f'{n} is not beside it, so its version was not checked'); continue
                 if 'v' + v not in tags(d) and git(d, 'rev-parse', '--is-shallow-repository').stdout.strip() == 'true': notes.append(f'{n} was downloaded without its older versions, so {v} was not checked'); continue
                 if 'v' + v not in tags(d): bad.append(f'{n} has no version {v}'); continue
+                there = read(d)[0]
+                if follows_links(data) and there and there['version'].split('.')[0] != v.split('.')[0]: bad.append(f"{n} is now version {there['version']}, which may not fit something made with {v}"); continue
                 if git(d, 'diff', '--quiet', 'v' + v, 'HEAD', '--', '*.blend', 'maps').returncode or release_list(d, 'v' + v) != release_list(d, 'HEAD'): notes.append(f'{n} has changed since version {v}, which this was made with')
         print(('FAIL ' if bad else 'ok   ') + r.name + ''.join(f'\n     - {b}' for b in bad) + ''.join(f'\n     . {n}' for n in notes)); bad_total += bool(bad)
     return 1 if bad_total else 0
@@ -198,26 +396,41 @@ def check(folders):
 def needs(data, build):
     d = data.get('dependencies', {}); return {**(d.get('build', {}) if build else {}), **d.get('open', {})}
 
+RAW = 'https://raw.githubusercontent.com/{}/v{}/asset.json'
+order = lambda v: tuple(map(int, v.split('.')))
+
+def about(n, v):
+    """The asset.json of a version that isn't here yet."""
+    try:
+        with urllib.request.urlopen(RAW.format(n, v), timeout=60) as r: data = json.loads(r.read(), object_pairs_hook=once)
+        return data if not problems(data) else None
+    except (OSError, ValueError): return None
+
 def walk(folder, build, get):
-    """Follow what an asset needs. The build list is only followed for the asset itself, because its parts come ready-made."""
+    """Follow what an asset needs, then use the newest version of each that anything asks for.
+    Versions with the same first number work together. The build list is only followed for the asset itself."""
     folder = Path(folder).resolve(); data, bad = read(folder)
     if bad: sys.exit(f'{folder.name}: ' + '; '.join(bad))
-    chosen, queue, failed = {}, [(n, v, folder.name) for n, v in needs(data, build).items()], 0
+    queue, wants, done_, failed = [(n, v, folder.name) for n, v in needs(data, build).items()], {}, set(), 0
     if not queue: print(f'{folder.name} needs no other repositories.')
     failed |= big_files(folder, data, get)
-    while queue:
+    while queue:   # first find out everything that is wanted
         n, v, by = queue.pop(0); d = folder.parent / n.split('/')[1]
-        if n.lower() in chosen:
-            if chosen[n.lower()] != v: print(f'CONFLICT  {n}: {by} wants {v}, but {chosen[n.lower()]} is already chosen'); failed = 1
-            continue
         if d == folder: continue
-        chosen[n.lower()] = v; state = 'missing'
+        wants.setdefault(n.lower(), []).append((n, v, by)); key = n.lower(), None if d.exists() else v
+        if key in done_: continue
+        done_.add(key); there = read(d) if d.exists() else (about(n, v), []) if get else (None, [])
+        if there[0] and not there[1]: queue += [(a, b, n.split('/')[1]) for a, b in needs(there[0], False).items()]
+    for asked in wants.values():
+        n, v, by = max(asked, key=lambda a: order(a[1])); d = folder.parent / n.split('/')[1]; other = next((a for a in asked if order(a[1])[0] != order(v)[0]), None)
+        if other: print(f'CONFLICT  {n}: {by} wants {v}, but {other[2]} wants {other[1]}'); failed = 1; continue
+        state = 'missing'
         if d.exists():
             there, wrong = read(d); origin = git(d, 'remote', 'get-url', 'origin').stdout.strip().lower() if (d / '.git').exists() else ''
             if origin and not re.search(rf"[/:]{re.escape(n.lower())}(\.git)?/?$", origin): print(f'PROBLEM   {d.name} is already there, but it is a different repository'); failed = 1; continue
-            at = there['version'] if there and not wrong else next((t[1:] for t in sorted(git(d, 'tag', '--points-at', 'HEAD').stdout.split()) if t.startswith('v')), 'unknown')
-            state = 'present' if at == v else f'version {at} is already there'
-            if at != v: failed = failed or (1 if get else 0)
+            at = there['version'] if there and not wrong else next((t[1:] for t in sorted(git(d, 'tag', '--points-at', 'HEAD').stdout.split()) if re.fullmatch(r'v\d+\.\d+\.\d+', t)), None)
+            fits = bool(at) and order(at)[0] == order(v)[0] and order(at) >= order(v); state = 'present' if at == v else f"version {at or 'unknown'} is already there" + (', and works too' if fits else '')
+            if not fits: failed = failed or int(get)
         elif get:
             print(f'getting   {n} {v} ...', flush=True)
             done = subprocess.run(['git', '-c', 'advice.detachedHead=false', 'clone', '-q', '--depth', '1', '--branch', 'v' + v, f'https://github.com/{n}.git', str(d)], capture_output=True, text=True, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
@@ -226,13 +439,14 @@ def walk(folder, build, get):
         print(f'{n} {v}  (for {by}): {state}')
         if d.exists():
             there, wrong = read(d)
-            if there and not wrong and there['version'] == v: failed |= big_files(d, there, get)
-            if there and not wrong: queue += [(a, b, d.name) for a, b in needs(there, False).items()]
+            if there and not wrong and order(there['version']) >= order(v): failed |= big_files(d, there, get)
     if failed and get: print('Nothing that was already there was changed. Move or update those folders yourself, then run this again.')
     return failed
 
 if __name__ == '__main__':
-    a = [x for x in sys.argv[1:] if x != '--build']; b = '--build' in sys.argv
+    a = [x for x in sys.argv[1:] if x not in ('--build', '--write')]; b = '--build' in sys.argv; w = '--write' in sys.argv
+    if len(a) == 2 and a[0] == 'describe' and not b: sys.exit(describe(a[1], w))
+    if w: sys.exit(__doc__)
     if len(a) >= 2 and a[0] == 'check' and not b: sys.exit(check(a[1:]))
     if len(a) == 2 and a[0] in ('fetch', 'tree'): sys.exit(walk(a[1], b, a[0] == 'fetch'))
     sys.exit(__doc__)
