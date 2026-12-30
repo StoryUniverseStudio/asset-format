@@ -1,7 +1,7 @@
 """Tests for recipe.py. Run python3 test_recipe.py. They need no Blender."""
-import copy, tempfile, unittest
+import copy, hashlib, json, subprocess, tempfile, unittest
 from pathlib import Path
-from recipe import Wrong, expand, faults, material_file, pick, used_materials, work_out
+from recipe import Wrong, expand, faults, files, material_file, pick, used_materials, work_out
 
 GOOD = {'recipe': 1, 'name': 'Shelf', 'controls': [{'name': 'Width', 'as': 'W', 'default': .8, 'min': .4, 'max': 1.6, 'unit': 'm'}], 'worked_out': {'inside': '=W-0.036'},
         'parts': {'Board': 'board/Board'}, 'materials': {'Oak': 'oak/Oak'}, 'places': [{'name': 'lid'}],
@@ -46,5 +46,21 @@ class Recipes(unittest.TestCase):
         r = copy.deepcopy(GOOD); r['pieces'][0]['start'] = 'hair'; self.assertEqual(faults(r), [])
         self.bad(lambda r: r['pieces'][0].update(start='wire'), 'one of'); self.bad(lambda r: r['pieces'][0].update(start='hair', path={'points': [[0, 0, 0], [0, 0, 1]]}), 'only one'); self.bad(lambda r: r['pieces'][0].update(start='hair', cutter=True), 'cannot be cut')
     def test_swaps(self): self.assertEqual(used_materials(GOOD, {'Oak': 'Pine'}), {'Pine'})
+    def test_strict_uses_the_tagged_list(self):   # a recipe with no parts, so nothing has to be opened in Blender
+        with tempfile.TemporaryDirectory() as d:
+            box = Path(d).resolve() / 'box'; box.mkdir(); big = box / 'Big.json'; body = json.dumps({'recipe': 1, 'name': 'Box', 'places': [{'name': 'lid'}], 'pieces': []})
+            git = lambda *a: subprocess.run(['git', '-C', str(box), '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *a], check=True, capture_output=True)
+            def put(version, size=0, listed=True, tag=True):   # Big.json is never in git, only in the list
+                data = big.read_bytes(); (box / 'asset.json').write_text(json.dumps({'version': version, 'release_files': {'Big.json': {'size': len(data) + size, 'sha256': hashlib.sha256(data).hexdigest()}} if listed else {}}))
+                if tag: git('add', 'asset.json'); git('commit', '-q', '-m', version); git('tag', 'v' + version)
+            strict = lambda: files(big, d, strict=True); git('init', '-q'); big.write_text(body)
+            put('1.0.0'); self.assertEqual(strict()['repositories']['box']['release'], '1.0.0')
+            put('1.0.0', listed=False, tag=False); strict()   # taking it out of the folder's list changes nothing
+            put('1.0.1', listed=False); put('1.0.1', tag=False)   # listed in the folder only
+            with self.assertRaisesRegex(Wrong, 'is not what release 1.0.1 holds'): strict()
+            put('1.0.2', size=1)
+            with self.assertRaisesRegex(Wrong, 'is not what release 1.0.2 holds'): strict()
+            put('1.0.3'); big.write_text(body + ' '); put('1.0.3', tag=False)   # file and list both changed after the release
+            with self.assertRaisesRegex(Wrong, 'is not what release 1.0.3 holds'): strict()
 
 if __name__ == '__main__': unittest.main()

@@ -258,7 +258,7 @@ def family(path, library, only=None):   # this recipe and every one inside it, t
 def files(path, library, only=None, strict=False):
     """For each version: the files it needs, with releases, sizes and checksums. `strict` is for publishing: everything has to be exactly what a tagged release holds."""
     import subprocess, tempfile
-    from asset_tool import SCAN, blender, digest, git
+    from asset_tool import SCAN, blender, digest, git, release_list
     library = Path(library).resolve(); all_ = family(path, library, only); chosen = pick(all_[-1][2], only); seen, known, repos = {}, {}, {}
     def needs(level, swap):
         w = set()
@@ -278,7 +278,7 @@ def files(path, library, only=None, strict=False):
     def repo(name):   # its release, and the commit that release is pinned to
         if name not in repos:
             a = library / name / 'asset.json'; d = json.loads(a.read_text(encoding='utf-8')) if a.is_file() else {}; v = d.get('version'); got = git(library / name, 'rev-parse', '--verify', '--quiet', f'v{v}^{{commit}}').stdout.strip() if v else ''
-            repos[name] = {'release': v, 'commit': got or None, 'big': d.get('release_files', {})}
+            repos[name] = {'release': v, 'commit': got or None, 'big': release_list(library / name, got) if got else {}}   # the list in the tagged commit, never the one on the drive
         return repos[name]
     def about(p, name=None):
         name = name or p.relative_to(library).as_posix()
@@ -286,7 +286,7 @@ def files(path, library, only=None, strict=False):
             here, _, rest = name.partition('/'); r = repo(here); known[name] = e = {'file': name, 'release': r['release'], 'size': p.stat().st_size, 'sha256': digest(p)}
             if strict:
                 if not r['commit']: raise Wrong(f'{name}: {here} has no tagged release, so it cannot be pinned')
-                if rest in r['big']: same = r['big'][rest]['sha256'] == e['sha256']
+                if rest in r['big']: same = (r['big'][rest].get('size'), r['big'][rest].get('sha256')) == (e['size'], e['sha256'])
                 else: a, b = git(library / here, 'rev-parse', '--verify', '--quiet', f'{r["commit"]}:{rest}').stdout.strip(), git(library / here, 'hash-object', '--', str(p)).stdout.strip(); same = bool(a) and a == b
                 if not same: raise Wrong(f'{name} is not what release {r["release"]} holds')
         return known[name]

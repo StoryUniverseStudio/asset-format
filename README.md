@@ -208,6 +208,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.5.2:** `recipe.py files --strict` checks big files against the list in the tagged release, by size and checksum. It used to trust the list in the folder, so a file that was never released could pass
 - **1.5.1:** the compiler stops if a formula could give a number that a menu doesn't have. Blender would quietly use the menu's first choice. Ready-made versions now follow menu formulas too, where they used to keep the menu's starting choice
 - **1.5.0:** recipes can hold hair. A piece can start from hair, ready-made versions keep real strands, and `compare.py` compares them
 - **1.4.0:** adds recipes, with a compiler, a checker and a comparison tool. Adds `recipes` to `asset.json`, and a guide for AI agents that every asset can share. `check` now refuses Blender files that hold scripts
