@@ -32,7 +32,7 @@ Read `interface` in its `asset.json`: what to link, every setting with its limit
 
 ## What check can and can't see
 
-- It looks for copies by comparing the names of node groups and materials with what the asset's parts offer, and the points of shapes in the Standard files with theirs. Renamed or altered copies are missed. Parts that aren't beside the asset aren't compared.
+- It looks for copies by comparing the names of node groups and materials with what the asset's parts offer, and the points and surface attributes of shapes in the Standard files with theirs. Renamed or altered copies are missed. Parts that aren't beside the asset aren't compared.
 - Only things marked as assets in Blender count as offered.
 - It opens every `.blend` in Blender without running scripts, and lists linked libraries and images.
 - It finds build dependencies by looking for quoted folder names in `source/*.py`. A name that is put together in code is missed.

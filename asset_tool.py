@@ -211,8 +211,12 @@ def size(obs):
         if len(p): q = p.reshape(-1, 3) @ np.array(e.matrix_world)[:3, :3].T + np.array(e.matrix_world)[:3, 3]; lo, hi = np.minimum(lo, q.min(0)), np.maximum(hi, q.max(0))
     return [round(float(v), 4) + 0. for v in hi - lo] if np.isfinite(lo).all() else None
 
-def shape(m):   # the same number for the same points in the same order
-    p = np.empty(len(m.vertices) * 3, 'f'); m.vertices.foreach_get('co', p); return hashlib.sha256(np.array([len(m.polygons)], 'i').tobytes() + (np.round(p, 6) + 0.).tobytes()).hexdigest()
+def shape(m):   # the same number for the same points with the same surface: its UV map, wear and so on
+    h = hashlib.sha256(np.array([len(m.polygons)], 'i').tobytes())
+    for a in sorted(m.attributes, key=lambda a: a.name):
+        key, n = {'FLOAT': ('value', 1), 'FLOAT_VECTOR': ('vector', 3), 'FLOAT2': ('vector', 2)}.get(a.data_type, (None, 0))
+        if key: v = np.empty(len(a.data) * n, 'f'); a.data.foreach_get(key, v); h.update(a.name.encode() + (np.round(v, 4) + 0.).tobytes())
+    return h.hexdigest()
 
 def shapes(): return {m.name: shape(m) for m in bpy.data.meshes if not m.library and len(m.vertices) > 8}
 
