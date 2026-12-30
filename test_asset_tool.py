@@ -21,7 +21,8 @@ class Format(unittest.TestCase):
         ok = {'size': 5, 'sha256': 'a' * 64}; self.assertEqual(self.bad(release_files={'Box - Hero.blend': ok, 'maps/8K/a.jpg': ok}), [])
         for k in ('../a', '/a', 'a/../b', 'a//b', '.git/config', 'a/.git/x', '-a', 'a\\b', ''): self.assertTrue(self.bad(release_files={k: ok}), k)
         for v in ({'size': 5}, {**ok, 'size': 0}, {**ok, 'size': True}, {**ok, 'size': '5'}, {**ok, 'sha256': 'x'}, {**ok, 'url': 'https://x'}): self.assertTrue(self.bad(release_files={'a': v}), v)
-        self.assertEqual(T.release_name('Box - Hero.blend'), 'Box.-.Hero.blend')
+        self.assertEqual(self.bad(release_files={'Box, open - Hero.blend': ok}), [])
+        self.assertEqual(T.release_name('Box - Hero.blend'), 'Box.-.Hero.blend'); self.assertEqual(T.release_name('Box, open.blend'), 'Box.open.blend')
     def test_tags(self):
         self.assertEqual(self.bad(tags=['axe', 'hand-tool', '1800s']), [])
         for v in ([], ['axe', 'axe'], ['Axe'], ['hand tool'], ['-axe'], [''], [1], 'axe'): self.assertTrue(self.bad(tags=v), v)
@@ -35,7 +36,7 @@ class Format(unittest.TestCase):
     def test_interface(self):
         thing = {'name': 'Box', 'kind': 'node_group', 'file': 'Box.blend', 'settings': [{'name': 'Width', 'type': 'number', 'unit': 'm', 'default': .5, 'min': 0, 'max': 2.5}, {'name': 'Lid', 'type': 'choice', 'default': 'Flat', 'choices': ['Flat', 'Domed']}], 'slots': ['Wood'], 'attributes': ['wear']}
         ok = {'offers': [thing], 'ready_made': [{'file': 'Box - Hero.blend', 'level': 'Hero', 'items': [{'name': 'Box', 'size': [1, .5, .2]}]}], 'attachments': [{'name': 'Lid', 'location': [0, 0, .2], 'direction': [0, 0, 1], 'moves_with': ['Width']}]}
-        self.assertEqual(self.bad(interface=ok), [])
+        self.assertEqual(self.bad(interface=ok), []); self.assertEqual(self.bad(interface={'offers': [{**thing, 'file': 'Box, open.blend'}]}), [])
         for c in ({'offers': 1}, {'offers': []}, *({'offers': [{**thing, **x}]} for x in ({'file': '../a.blend'}, {'kind': 'mesh'}, {'settings': [{'name': 'a', 'type': 'float'}]}, {'settings': [{'name': 'a', 'type': 'number', 'min': '0'}]}, {'settings': [{'name': 'a', 'type': 'number', 'min': True}]}, {'slots': ['a', 'a']})), {'attachments': [{'name': 'a', 'location': [0, 0]}]}, {'attachments': [{'name': 'a', 'location': [0, 0, 0, 0]}]}, {'colour': 1}): self.assertTrue(self.bad(interface={**ok, **c}), c)
         self.assertTrue(self.bad(interface={}))
     def test_pretty(self): d = {**GOOD, 'tags': ['a'] * 80}; self.assertEqual(json.loads(T.pretty(d)), d); self.assertLess(max(map(len, T.pretty(d).splitlines())), 141)
