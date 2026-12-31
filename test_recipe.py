@@ -1,7 +1,7 @@
 """Tests for recipe.py. Run python3 test_recipe.py. They need no Blender."""
 import copy, hashlib, json, math, subprocess, tempfile, unittest
 from pathlib import Path
-from recipe import Wrong, expand, family, faults, files, material_file, pick, travel, used_materials, work_out
+from recipe import Wrong, bases, expand, family, faults, files, material_file, pick, travel, used_materials, whole, work_out
 
 GOOD = {'recipe': 1, 'name': 'Shelf', 'controls': [{'name': 'Width', 'as': 'W', 'default': .8, 'min': .4, 'max': 1.6, 'unit': 'm'}], 'worked_out': {'inside': '=W-0.036'},
         'parts': {'Board': 'board/Board'}, 'materials': {'Oak': 'oak/Oak'}, 'places': [{'name': 'lid'}],
@@ -108,5 +108,40 @@ class Recipes(unittest.TestCase):
             with self.assertRaises(Wrong): self.go(p)
     def test_motion_lost(self):
         r = copy.deepcopy(GOOD); r['controls'][0]['motion_lost'] = True; self.assertEqual(faults(r), []); self.bad(lambda r: r['controls'][0].update(motion_lost=True, motion=True), 'only be one')
+    # ---- building on another recipe
+    def on(self, d, over, base=None):   # a recipe in a/A.json that builds on b/B.json
+        top = Path(d).resolve(); [(top / n).mkdir(exist_ok=True) for n in ('a', 'b', 'board', 'oak', 'elm')]; [(top / f).touch() for f in ('board/Board.blend', 'oak/Oak.blend', 'elm/Elm.blend')]
+        b = copy.deepcopy(GOOD); b['pieces'][0]['then'] = [{'part': 'Board'}]; b['uses'] = dict(self.HERE); (base or (lambda r: None))(b); (top / 'b/B.json').write_text(json.dumps(b))
+        (top / 'a/A.json').write_text(json.dumps({'recipe': 1, 'name': 'Tall shelf', 'extends': 'b/B', 'uses': {'b': 'github:someone/b'}, **over})); return top / 'a/A.json', top
+    def test_extends(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, top = self.on(d, {}); r = whole(f, top); self.assertEqual(faults(r, top, f.parent), []); self.assertEqual((r['name'], r['controls'], r['pieces'][0]['part'], 'ready_made' in r, 'size' in r), ('Tall shelf', GOOD['controls'], 'Board', False, False))
+            f, top = self.on(d, {'uses': {'b': 'github:someone/b', 'elm': 'github:someone/elm'}, 'materials': {'Elm': 'elm/Elm'}, 'copy': {'shelf': {'of': 'top', 'on': None, 'settings': {'Depth': 1}}}, 'pieces': [{'name': 'foot', 'part': 'Board'}],
+                'change': {'controls': {'Width': {'max': 3}}, 'worked_out': {'inside': '=W'}, 'pieces': {'top': {'settings': {'Length': None, 'Depth': 2}, 'materials': {'Wood': 'Elm'}, 'then_add': [{'part': 'Board', 'settings': {'Seed': 1}}]}}}})
+            r = whole(f, top); self.assertEqual(faults(r, top, f.parent), []); t, c, foot = r['pieces']
+            self.assertEqual((t['settings'], t['materials'], t['then']), ({'Depth': 2}, {'Wood': 'Elm'}, [{'part': 'Board'}, {'part': 'Board', 'settings': {'Seed': 1}}]))
+            self.assertEqual((c['name'], c['settings'], 'on' in c, 'of' in c), ('shelf', {'Length': '=inside', 'Depth': 1}, False, False))   # a copy is of the piece as it was, before the changes
+            self.assertEqual((r['controls'][0]['max'], r['controls'][0]['min'], r['worked_out']['inside'], foot['name']), (3, .4, '=W', 'foot'))
+            f, top = self.on(d, {'without': {'pieces': ['top'], 'places': ['lid']}, 'pieces': [{'name': 'top', 'part': 'Board', 'settings': {'Length': '=inside'}}]}); r = whole(f, top); self.assertEqual((r['pieces'], 'places' in r), ([{'name': 'top', 'part': 'Board', 'settings': {'Length': '=inside'}}], False))
+    def test_extends_faults(self):
+        with tempfile.TemporaryDirectory() as d:
+            for over, words in (({'pieces': [{'name': 'top', 'part': 'Board'}]}, 'top is already in pieces of b/B'), ({'parts': {'Board': 'oak/Oak'}}, 'Board is already in parts'), ({'change': {'pieces': {'lid': {}}}}, 'change has lid, but b/B has nothing'), ({'without': {'controls': ['Depth']}}, 'without has Depth'),
+                    ({'change': {'pieces': {'top': {'show': None}}}}, 'there is no show to take away'), ({'change': {'pieces': {'top': {'settings': {'Seed': None}}}}}, 'there is no Seed to take away'), ({'change': {'pieces': {'top': {'name': 'x'}}}}, 'another name'), ({'change': {'size': 2}}, 'change cannot have size'),
+                    ({'change': {'pieces': {'top': {}}}, 'without': {'pieces': ['top']}}, 'both change and without'), ({'copy': {'x': {'of': 'lid'}}}, 'no piece called that'), ({'copy': {'top': {'of': 'top'}}}, 'already in pieces'), ({'extends': 'c/C'}, 'there is no'), ({'extends': '../b/B'}, 'extends should be'), ({'extends': 'a/A'}, 'builds on itself')):
+                f, top = self.on(d, over)
+                with self.assertRaisesRegex(Wrong, words, msg=over) as e: whole(f, top)
+                if 'there is no' not in words or 'take' in words: self.assertIn('A.json', str(e.exception))   # says which file to look in
+            f, top = self.on(d, {}, lambda r: r.update(extends='a/A'))
+            with self.assertRaisesRegex(Wrong, 'builds on itself'): whole(f, top)
+            f, top = self.on(d, {'uses': {}}); self.assertIn('b is not in uses, so nothing says where it comes from', faults(whole(f, top), top, f.parent))
+            f, top = self.on(d, {'hello': 1}); self.assertTrue(any('unknown entry' in x for x in faults(whole(f, top), top, f.parent)))
+            f.write_text(json.dumps({**GOOD, 'change': {}}))
+            with self.assertRaisesRegex(Wrong, 'only means something with extends'): whole(f, top)
+    def test_extends_twice(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, top = self.on(d, {'pieces': [{'name': 'foot', 'part': 'Board'}]}); (top / 'c').mkdir(); g = top / 'c/C.json'; g.write_text(json.dumps({'recipe': 1, 'name': 'C', 'extends': 'a/A', 'uses': {'a': 'github:someone/a'}, 'change': {'pieces': {'top': {'show': 0}, 'foot': {'show': 0}}}}))
+            r = whole(g, top); self.assertEqual([(p['name'], p['show']) for p in r['pieces']], [('top', 0), ('foot', 0)]); self.assertEqual([b.name for b in bases(g, top)], ['A.json', 'B.json']); self.assertEqual(faults(r, top, g.parent), [])
+            (top / 'b/B.json').write_text(json.dumps({**GOOD, 'uses': self.HERE, 'pieces': [{**GOOD['pieces'][0], 'name': 'lid board'}]}))   # the first one renames a piece, so the others stop
+            with self.assertRaisesRegex(Wrong, 'change has top'): whole(g, top)
 
 if __name__ == '__main__': unittest.main()

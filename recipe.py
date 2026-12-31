@@ -93,6 +93,71 @@ def read(path):
     except FileNotFoundError: raise Wrong(f'there is no {path}')
     except ValueError as e: raise Wrong(f'{Path(path).name} is not valid JSON: {e}')
 
+# ---- one recipe that builds on another
+KEYED = ('uses', 'parts', 'materials', 'curves', 'read', 'worked_out')   # go together by key
+NAMED = ('controls', 'collections', 'places', 'assemblies', 'pieces', 'rigs')   # go together by name
+
+def altered(old, new, at):
+    """An entry with some of its fields changed. `settings` and other groups change one value at a time, null takes something away, and then_add puts steps on the end."""
+    out = dict(old)
+    for k, v in new.items():
+        if k == 'then_add': out['then'] = [*out.get('then', []), *v]
+        elif k == 'name': raise Wrong(f'{at}: a change cannot give it another name')
+        elif v is None:
+            if k not in out: raise Wrong(f'{at}: there is no {k} to take away')
+            del out[k]
+        elif k in ('settings', 'properties', 'materials') and isinstance(v, dict) and isinstance(out.get(k), dict):
+            lost = [n for n, x in v.items() if x is None and n not in out[k]]
+            if lost: raise Wrong(f'{at}, {k}: there is no {lost[0]} to take away')
+            out[k] = {n: x for n, x in {**out[k], **v}.items() if x is not None}
+        else: out[k] = v
+    return out
+
+def bases(path, library):
+    """The recipes this one builds on, the nearest first."""
+    out, at = [], Path(path).resolve(); r = read(at)
+    while 'extends' in r:
+        if library is None: raise Wrong(f'{at.name} builds on {r["extends"]}, so it needs the library')
+        if not isinstance(r['extends'], str) or not inside(r['extends']): raise Wrong(f'{at.name}: extends should be repository/Recipe, without .json')
+        up = Path(library).resolve() / (r['extends'] + '.json')   # not resolved any further, because its place in the library is its name
+        if up.resolve() in [x.resolve() for x in (*out, Path(path))]: raise Wrong(f'{at.name} builds on itself')
+        out.append(up); at = up; r = read(at)
+    return out
+
+def whole(path, library=None):
+    """A recipe with everything it builds on put in, so that nothing after this has to know. Its name, size, prefix and ready-made versions are always its own."""
+    r = read(path)
+    if 'extends' not in r:
+        for k in ('change', 'copy', 'without'):
+            if k in r: raise Wrong(f'{Path(path).name}: {k} only means something with extends')
+        return r
+    base = whole(bases(path, library)[0], library); me = Path(path).name; change, copy, without = (r.get(k, {}) for k in ('change', 'copy', 'without')); out = {k: v for k, v in r.items() if k not in (*KEYED, *NAMED, 'change', 'copy', 'without')}
+    for what, given in (('change', change), ('without', without)):
+        odd = set(given) - {*KEYED, *NAMED}
+        if odd: raise Wrong(f'{me}: {what} cannot have {sorted(odd)[0]}')
+    for k in (*KEYED, *NAMED):
+        old = base.get(k, {}); old = dict(old) if k in KEYED else {e['name']: e for e in old}; mine = r.get(k, {}); mine = list(mine.items()) if k in KEYED else [(e['name'], e) for e in mine]
+        for what, given in (('change', change), ('without', without)):
+            lost = [n for n in given.get(k, ()) if n not in old]
+            if lost: raise Wrong(f'{me}: {what} has {lost[0]}, but {r["extends"]} has nothing called that in {k}')
+        both = set(change.get(k, ())) & set(without.get(k, ()))
+        if both: raise Wrong(f'{me}: {sorted(both)[0]} is in both change and without')
+        if k == 'pieces':
+            made = []
+            for n, how in copy.items():
+                if how.get('of') not in old: raise Wrong(f'{me}: copy {n} is of {how.get("of")}, but {r["extends"]} has no piece called that')
+                made.append((n, {**altered(old[how['of']], {a: b for a, b in how.items() if a != 'of'}, f'{me}, copy {n}'), 'name': n}))
+            mine = made + mine
+        new = {n: (altered(e, change[k][n], f'{me}, change {n}') if k in NAMED else change[k][n]) if n in change.get(k, ()) else e for n, e in old.items() if n not in without.get(k, ())}
+        for n, e in mine:
+            if n in new: raise Wrong(f'{me}: {n} is already in {k} of {r["extends"]}. Put what is different under change')
+            new[n] = e
+        if new: out[k] = new if k in KEYED else list(new.values())
+    if 'extends' in base:   # where the base's own base is from is the base's business, unless something else is from there too
+        far = base['extends'].split('/')[0]
+        if far not in r.get('uses', {}) and far not in folders(out): out.get('uses', {}).pop(far, None)
+    return out
+
 def inside(where): return not (where.startswith(('/', '\\')) or '..' in re.split(r'[/\\]', where) or ':' in where)
 
 # ---- where things come from
@@ -102,7 +167,7 @@ def source(ref):
 
 def folders(r):
     """Every folder a written-out recipe takes something from."""
-    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *r.get('materials', {}).values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *r.get('rigs', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c)]}
+    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *r.get('materials', {}).values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *r.get('rigs', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c), *([r['extends']] if 'extends' in r else [])]}
 
 def source_faults(r, own=None):
     """What's wrong with `uses`. `own` is the folder the recipe is in, which never has to be listed."""
@@ -303,7 +368,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
 
 def load(path, library=None, chosen=None):
     """A checked recipe with every repeat written out. Stops if anything is wrong with it."""
-    r = read(path); bad = faults(r, library, Path(path).resolve().parent, chosen)
+    r = whole(path, library); bad = faults(r, library, Path(path).resolve().parent, chosen)
     if bad: raise Wrong('\n'.join(f'{Path(path).name}: {b}' for b in bad[:20]) + (f'\n... and {len(bad) - 20} more' if len(bad) > 20 else ''))
     return expand(r)
 
@@ -385,6 +450,7 @@ def files(path, library, only=None, strict=False):
     from asset_tool import SCAN, blender, digest, git, release_list
     library = Path(library).resolve(); all_ = family(path, library, only); come = sources(all_); private = [n for n, ref in come.items() if not source(ref)[0].startswith('github:')]
     if strict and private: raise Wrong(f'{private[0]} comes from {source(come[private[0]])[0]}, which other people cannot get. Something published can only use published things')
+    under = list(dict.fromkeys(b for _, p, _ in all_ for b in bases(p, library)))   # what they build on. Nothing has to be built from these, but a release still has to pin them
     chosen = pick(all_[-1][2], only); seen, known, repos = {}, {}, {}
     def needs(level, swap):
         w = set()
@@ -420,7 +486,7 @@ def files(path, library, only=None, strict=False):
     for name, level, swap in chosen:
         w = {Path(x) for f in first[name] for x in [f, *seen[f]]}; lost = sorted(str(x) for x in w if not x.is_file())
         if lost: raise Wrong(f'{name} needs {lost[0]}, which is missing')
-        got = sorted((about(x) for x in w), key=lambda e: e['file']); mine = [about(p, n) for n, p, _ in all_]
+        got = sorted((about(x) for x in w), key=lambda e: e['file']); mine = [about(p, n) for n, p, _ in all_] + [about(p) for p in under]
         out.append({'target': name, 'build_first': [n for n, _, _ in all_[:-1]] if level is None else [], 'size': sum(e['size'] for e in got + mine), 'recipes': mine, 'files': got})
     return {'targets': out, 'uses': come, 'repositories': {n: {'release': r['release'], 'commit': r['commit']} for n, r in sorted(repos.items())}}
 
@@ -433,10 +499,10 @@ def main():
     worst = 0
     for a in args:
         try:
-            if sys.argv[1] == 'show': print(json.dumps(expand(read(a)), indent=1, ensure_ascii=False)); continue
             where = library or Path(a).resolve().parent.parent
+            if sys.argv[1] == 'show': print(json.dumps(expand(whole(a, where)), indent=1, ensure_ascii=False)); continue
             if sys.argv[1] == 'files': print(json.dumps(files(a, where, only, strict), indent=1, ensure_ascii=False)); continue
-            r = read(a); bad = faults(r, where, Path(a).resolve().parent, pick(r, only) if only else None)
+            r = whole(a, where); bad = faults(r, where, Path(a).resolve().parent, pick(r, only) if only else None)
         except Wrong as e: bad = [str(e)]
         [print(f'- {Path(a).name}: {b}') for b in bad]; worst |= bool(bad)
         if not bad: print(f'ok {Path(a).name}')

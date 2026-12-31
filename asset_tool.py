@@ -418,9 +418,10 @@ def recipe_faults(r, data):
     out, uses = [], {'asset-format'} if data.get('recipes') else set(); moving = {}
     if data.get('recipes') and '$schema' in data and not since(data, 1, 4): out.append('it has recipes, so $schema should point to v1.4.0 or later')
     for f in data.get('recipes', []):
-        try: d = recipe.read(r / f)
+        try: d = recipe.whole(r / f, r.parent)
         except (recipe.Wrong, OSError, ValueError) as e: out.append(f'{f}: {e}'); continue
         if d.get('rigs') and '$schema' in data and not since(data, 1, 8): out.append(f'{f} has rigs, so $schema should point to v1.8.0 or later')
+        if 'extends' in d and '$schema' in data and not since(data, 1, 9): out.append(f'{f} has extends, so $schema should point to v1.9.0 or later')
         wrong = recipe.faults(d, r.parent, r); out += [f'{f}: {w}' for w in wrong[:10]]
         if wrong: continue
         d = recipe.expand(d); uses |= recipe.folders(d) - {r.name}
@@ -453,7 +454,7 @@ def name_choices(r, data, interface):
     """Blender only stores the number of a choice, so what each one means comes from the recipe."""
     import recipe
     for f in data.get('recipes', []):
-        try: d = recipe.read(r / f)
+        try: d = recipe.whole(r / f, r.parent)
         except (recipe.Wrong, OSError): continue   # check says what's wrong with it
         named = {c['name']: ['Off', 'On'] if c.get('on_off') else [q['name'] for q in c['choices']] for c in d.get('controls', []) if c.get('on_off') or 'choices' in c}
         for o in (interface or {}).get('offers', []):
@@ -479,7 +480,7 @@ def pretty(v, at=0, width=140):
 def newest_parts(r, data):
     """The dependency lists for an asset whose recipes say where everything comes from: each part at the version beside it, which should be the latest. None for other assets."""
     import recipe
-    each = [recipe.expand(recipe.read(r / f)) for f in data.get('recipes', [])]
+    each = [recipe.expand(recipe.whole(r / f, r.parent)) for f in data.get('recipes', [])]
     if not each or not all('uses' in d for d in each): return None
     from_ = recipe.sources([(f, None, d) for f, d in zip(data['recipes'], each)]); private = [n for n, ref in from_.items() if not recipe.source(ref)[0].startswith('github:')]
     if private: sys.exit(f'{private[0]} comes from {recipe.source(from_[private[0]])[0]}, so this cannot be published and asset.json cannot list it')

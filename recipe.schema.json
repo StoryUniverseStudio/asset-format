@@ -129,6 +129,161 @@
     "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$"
    }
   },
+  "extends": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9._-]+(/[^/\\\\:]+)+$",
+   "description": "repository/Recipe, without .json. Another recipe that this one builds on"
+  },
+  "copy": {
+   "type": "object",
+   "description": "Only with extends. New pieces that start as a copy of one of its pieces: the new name, then `of` and what is different",
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "of"
+    ]
+   }
+  },
+  "change": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Only with extends. What is different in something it already has, by list and then by name",
+   "properties": {
+    "uses": {
+     "type": "object"
+    },
+    "parts": {
+     "type": "object"
+    },
+    "materials": {
+     "type": "object"
+    },
+    "curves": {
+     "type": "object"
+    },
+    "read": {
+     "type": "object"
+    },
+    "worked_out": {
+     "type": "object"
+    },
+    "controls": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object"
+     }
+    },
+    "collections": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object"
+     }
+    },
+    "places": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object"
+     }
+    },
+    "assemblies": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object"
+     }
+    },
+    "pieces": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object"
+     }
+    },
+    "rigs": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object"
+     }
+    }
+   }
+  },
+  "without": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Only with extends. Names of things to leave out",
+   "properties": {
+    "uses": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "parts": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "materials": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "curves": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "read": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "worked_out": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "controls": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "collections": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "places": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "assemblies": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "pieces": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "rigs": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   }
+  },
   "parts": {
    "type": "object",
    "additionalProperties": {

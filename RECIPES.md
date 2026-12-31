@@ -224,6 +224,37 @@ Ready-made versions are already posed. They have no skeleton, and `motion_lost` 
 
 It's linked, and all of its controls can still be reached. `settings`, `show`, `on` and the position work as they do for a piece.
 
+### Building on another recipe
+
+New in 1.9.0. When one assembly is another one with something added, such as a person with a skeleton, don't repeat the first recipe. Build on it, and write down only what's different.
+
+```json
+"extends": "shelf/Shelf",
+"uses": {"shelf": "github:someone/shelf"},
+"copy": {"back shelf": {"of": "top", "at": [0, 0.3, 0]}},
+"without": {"pieces": ["foot"]},
+"change": {"pieces": {"top": {"settings": {"Length": "=W"}, "then_add": [{"part": "Worn edge"}]}}},
+"pieces": [{"name": "wheel", "part": "Wheel"}]
+```
+
+| Entry | What it does |
+| --- | --- |
+| `extends` | The recipe to build on: repository/Recipe, without `.json`. Its repository has to be in `uses` |
+| `controls`, `parts`, `pieces` and the other lists | What's new. It goes after what the other recipe has. A name that's already there is a fault |
+| `copy` | New pieces that start as a copy of one of its pieces, as that piece was before any changes |
+| `change` | What's different in something it has, by list and then by name |
+| `without` | Names of things to leave out. To replace a piece completely, leave it out and add a new one with the same name |
+
+- **In `change` and `copy`,** give only the fields that differ. `settings`, `properties` and `materials` change one value at a time. `null` takes something away. `then_add` puts steps on the end. To put a step anywhere else, give the whole `then`.
+- **`name`, `size`, `prefix` and `ready_made` are never taken from the other recipe.** Give your own.
+- **Every file name counts from the library,** as everywhere else in a recipe, so it means the same in both.
+- **Parts are always the latest, and so is the other recipe.** If it renames or drops something that you change, or adds a name you already use, the check stops and says which recipe to look in. Rebuild and compare after it has a new release.
+- **A recipe can build on one that builds on another.** Each has only one that it builds on directly.
+- **To see it in full,** run `python3 asset-format/recipe.py show RECIPE`. Programs that read recipes should use this, or `whole` in `recipe.py`.
+- **Releases pin it.** The other recipe is in the file list with its checksum, and in the `build` dependencies.
+
+Use `assemblies` when the other thing stays whole, such as a desk in a room. Use `extends` when something has to go between its pieces.
+
 ### Repeats
 
 `repeat` makes several entries from one. It works in `pieces`, `places` and `assemblies`, and in a rig's `turns_with` and `limits`.

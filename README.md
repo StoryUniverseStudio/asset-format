@@ -266,6 +266,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.9.0:** a recipe can build on another with `extends`, and hold only what's different. Every recipe made before this builds as it did. Older versions refuse recipes that use it
 - **1.8.0:** recipes can have `rigs`: skeletons with joint limits and named poses, all as data. Pieces can be a `helper`, which works something out and is never seen. `describe` lists each rig and its poses. Cutters and guide lines no longer show in files that link to an assembly, once it's compiled again. Everything that worked before still builds the same
 - **1.7.4:** the numbers in a direction setting, such as which way a strap faces, can be formulas. `check` now finds unknown names in every branch of a formula, where it used to read only the one in use, and a control with a unit that could only move in whole steps
 - **1.7.3:** a fixed shape made from an object now says which movements it lost, as one made from a node group already did. `compare.py` no longer stops on a piece with nothing in it. It names pieces that are empty in both files, and counts one that is empty in only one file as a difference. The shapes themselves come out the same as before
