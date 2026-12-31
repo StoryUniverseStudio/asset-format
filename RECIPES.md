@@ -200,6 +200,7 @@ New in 1.8.0. A rig is a skeleton for something that bends anywhere, such as a p
 | `from`, `object` | The armature in a part's file. Its bones are linked, never copied. How they're turned belongs to this assembly |
 | `at`, `x`, `y`, `turn`, `on` | Where it stands, as for a piece |
 | `joints` | A piece with one point for each bone, in the order of the bones. Its `shift` value on each point says how far that joint has moved, along the bone's own axes. This lets a posed figure change its height or age. `value` gives another name for `shift` |
+| `shift` | Moves one bone, and all that hangs from it, by something worked out from the pose: `{"bone": "hips", "piece": "floor", "value": "floor"}`. New in 1.10.0, and explained below |
 | `turns_with` | Bones that turn with another one. `axes` picks which of x, y and z, and `share` is how much of the turn |
 | `limits` | The least and the most a bone turns round its own axes, in degrees. Axes that aren't listed turn freely. 0 has to be allowed, wherever the controls are, or the figure would be bent at rest |
 | `angles` | Short names for how far a bone is turned now, in degrees. Only formulas in `limits` can use them |
@@ -207,6 +208,8 @@ New in 1.8.0. A rig is a skeleton for something that bends anywhere, such as a p
 | `poses` | Named poses: each bone and its angles round x, y and z, in degrees |
 
 All angles are in the order YXZ, so a pose, a limit and a name in `angles` mean the same thing. Blender's bones are set to it too.
+
+**Shifting a skeleton by its own pose:** to put a figure's feet on the floor, something has to bend the body first and see how low it gets. If that used the skeleton it moves, each would wait for the other. So a rig with `shift` gets a second, hidden skeleton that takes the same angles but isn't shifted. The piece that works out the distance uses that one, as `{"unshifted": "rig"}`, and everything else uses `{"rig": "rig"}`. The first point of the piece holds the distance in `value`, in the skeleton's own x, y and z. The hidden skeleton copies angles, and the position of bones that have no parent. It doesn't know about targets that someone adds later.
 
 The skeleton only supplies angles. **The bending is done by a part,** added as the last step in `then`, so it works on skin, eyes and hair alike and stays adjustable. Pieces that only work something out, such as the joints or the unbent body, have `"helper": true`. They're never seen, aren't checked for gaps, and are left out of ready-made versions. Don't hide them with `show`.
 

@@ -830,6 +830,30 @@
        }
       }
      },
+     "shift": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "bone",
+       "piece"
+      ],
+      "description": "Moves a bone, and all that hangs from it, by something worked out from the pose, such as how far the floor is",
+      "properties": {
+       "bone": {
+        "type": "string",
+        "minLength": 1
+       },
+       "piece": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The first point of this piece holds the distance, in the skeleton's own x, y and z. It has to use the skeleton as unshifted"
+       },
+       "value": {
+        "type": "string",
+        "minLength": 1
+       }
+      }
+     },
      "turns_with": {
       "type": "array",
       "description": "Bones that turn with another one, such as the half that shares a twist",

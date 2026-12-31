@@ -31,6 +31,7 @@ Read `interface` in its `asset.json`: what to link, every setting with its limit
 - `recipes`: the recipes in the top folder, for an assembly that has them. `dependencies.build` then lists what they name, plus `asset-format`. `$schema` must point to v1.6.0 or later, and each recipe needs `uses`.
 - Run `python3 asset_tool.py describe <folder> --write` after the last change to the Blender files. Write only `attachments` yourself. For an asset whose recipes have `uses`, it writes `dependencies` too.
 - `presets`, `movement`, `provides`, `needs`: write these yourself. `$schema` must point to v1.7.0 or later. Never change a preset's `id` or drop one, and never drop a version from `provides`, because other files name them. `check` treats that as a change that breaks things.
+- A rig with `shift` needs `$schema` v1.10.0 or later.
 - An assembly whose recipe has `extends` needs `$schema` v1.9.0 or later. Never read such a recipe on its own: `recipe.py show` prints it in full.
 - An assembly whose recipe has `rigs` needs `$schema` v1.8.0 or later. `describe` then lists each rig, its poses and whether it has limits.
 - `dependencies.open`: what the Blender files link to directly. What those link to is found through their own lists. `dependencies.build`: what the recipes or scripts load.

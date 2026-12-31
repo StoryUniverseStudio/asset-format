@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.9.0'   # the same as the asset-format release it comes in
+VERSION = '1.10.0'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -49,7 +49,7 @@ class Assembly:
         self.loaded = inside.loaded if inside else {}; self.fixed_numbers = {k: self.stored(k, v) for k, v in recipe.get('read', {}).items()}; self.known |= self.fixed_numbers
         for k, v in recipe.get('worked_out', {}).items(): self.known[k] = self.number(v)
         self.all_tries = self.tries()
-        self.pieces = {}; self.rigs = {}; self.pose = pose or {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
+        self.pieces = {}; self.rigs = {}; self.still = {}; self.pose = pose or {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
 
     # -- values
     def tries(self):   # the numbers a formula could see: as it is now, all controls at one end, and each whole-number control at every step
@@ -122,6 +122,7 @@ class Assembly:
         if kind == 'collection': return self.cols[name]
         if kind == 'piece': return self.pieces[name]
         if kind == 'rig': return self.rigs[name]
+        if kind == 'unshifted': return self.still[name]
         if kind == 'assembly': return self.root
         if kind == 'curve': return self.curves[name]
         stop(f'nothing is called {kind}')
@@ -203,14 +204,29 @@ class Assembly:
         for where, bones in [*((q, turn) for q, turn in g.get('poses', {}).items()), ('angles', [a['bone'] for a in g.get('angles', {}).values()])]:   # in every build, whether they're used or not
             for b in bones:
                 if b not in o.pose.bones: stop(f'{g["name"]}, {where}: there is no bone called {b}')
+        if 'shift' in g:   # a second skeleton, never seen, which isn't shifted. What works out the shift reads this one, or it would wait for itself
+            q = self.still[g['name']] = bpy.data.objects.new(f'{o.name}, unshifted', first.data); self.top.objects.link(q); q.parent = o.parent; q.matrix_basis = o.matrix_basis.copy(); q.hide_render = True; bpy.context.view_layer.update()
+            for b in o.pose.bones:   # it takes the angles that were set, not where the bones ended up
+                q.pose.bones[b.name].rotation_mode = 'YXZ'
+                for path in ('rotation_euler', *(() if b.parent else ('location',))):
+                    for i in range(3): d = q.driver_add(f'pose.bones["{b.name}"].{path}', i).driver; d.type = 'AVERAGE'; w = d.variables.new(); w.name = 'v'; w.targets[0].id = o; w.targets[0].data_path = f'pose.bones["{b.name}"].{path}[{i}]'
 
-    def bone(self, g, name):
-        b = self.rigs[g['name']].pose.bones.get(name)
+    def bone(self, g, name, o=None):
+        b = (o or self.rigs[g['name']]).pose.bones.get(name)
         if not b: stop(f'{g["name"]} has no bone called {name}')
         return b
 
     def bones(self, g):
-        o = self.rigs[g['name']]
+        for o in filter(None, (self.still.get(g['name']), self.rigs[g['name']])): self.bend(g, o)
+        if 'shift' in g:
+            e = g['shift']; j = self.pieces[e['piece']]; value = e.get('value', 'shift'); bpy.context.view_layer.update(); m = j.evaluated_get(bpy.context.evaluated_depsgraph_get()).data; at = m.attributes.get(value)
+            if not at or at.domain != 'POINT' or at.data_type != 'FLOAT_VECTOR' or not len(at.data): stop(f'{g["name"]}: {e["piece"]} has no {value} to shift it by')
+            c = self.bone(g, e['bone']).constraints.new('GEOMETRY_ATTRIBUTE'); c.name = 'Shift'; c.target = j; c.attribute_name = value; c.data_type = 'VECTOR'; c.domain = 'POINT'; c.sample_index = 0
+            c.mix_loc = True; c.mix_rot = c.mix_scl = False; c.owner_space = 'POSE'; c.apply_target_transform = False; c.mix_mode = 'BEFORE_SPLIT'
+        if self.live: self.pose_assets(g)
+        self.take(o, g, self.pose.get(g['name'], ()))
+
+    def bend(self, g, o):   # what holds the bones of one skeleton
         if 'joints' in g:   # the joints follow the shape of the body, so a posed figure can change its age or height
             j = self.pieces[g['joints']['piece']]; value = g['joints'].get('value', 'shift'); bpy.context.view_layer.update(); m = j.evaluated_get(bpy.context.evaluated_depsgraph_get()).data; at = m.attributes.get(value)
             if len(m.vertices) != len(o.data.bones) or not at or at.domain != 'POINT' or at.data_type != 'FLOAT_VECTOR': stop(f'{g["name"]} has {len(o.data.bones)} bones, so {g["joints"]["piece"]} needs that many points, each with {value}. It has {len(m.vertices)}')
@@ -218,15 +234,13 @@ class Assembly:
                 c = o.pose.bones[b.name].constraints.new('GEOMETRY_ATTRIBUTE'); c.name = 'Follow the shape'; c.target = j; c.attribute_name = value; c.data_type = 'VECTOR'; c.domain = 'POINT'; c.sample_index = i
                 c.mix_loc = True; c.mix_rot = c.mix_scl = False; c.owner_space = 'LOCAL'; c.apply_target_transform = False; c.mix_mode = 'BEFORE_SPLIT'
         for e in g.get('turns_with', []):
-            c = self.bone(g, e['bone']).constraints.new('COPY_ROTATION'); c.name = f'Turns with {e["of"]}'; c.target = o; c.subtarget = self.bone(g, e['of']).name; c.euler_order = 'YXZ'; c.owner_space = c.target_space = 'LOCAL'
+            c = self.bone(g, e['bone'], o).constraints.new('COPY_ROTATION'); c.name = f'Turns with {e["of"]}'; c.target = o; c.subtarget = self.bone(g, e['of']).name; c.euler_order = 'YXZ'; c.owner_space = c.target_space = 'LOCAL'
             for a in 'xyz': setattr(c, f'use_{a}', a in e.get('axes', 'xyz'))
             self.put(c, 'influence', -1, e.get('share', 1.))
         for e in g.get('limits', []):
-            c = self.bone(g, e['bone']).constraints.new('LIMIT_ROTATION'); c.name = 'Joint limits'; c.owner_space = 'LOCAL'; c.euler_order = 'YXZ'; c.use_transform_limit = False; self.put(c, 'influence', -1, g.get('limits_on', 1.))
+            c = self.bone(g, e['bone'], o).constraints.new('LIMIT_ROTATION'); c.name = 'Joint limits'; c.owner_space = 'LOCAL'; c.euler_order = 'YXZ'; c.use_transform_limit = False; self.put(c, 'influence', -1, g.get('limits_on', 1.))
             for a in 'xyz':
                 if a in e: setattr(c, f'use_limit_{a}', True); [self.limit(g, c, f'{end}_{a}', v) for end, v in zip(('min', 'max'), e[a])]
-        if self.live: self.pose_assets(g)
-        self.take(o, g, self.pose.get(g['name'], ()))
 
     def limit(self, g, c, path, v):   # given in degrees. A formula can also use how far another bone is turned
         turns = g.get('angles', {}); now = {**self.known, **{n: 0. for n in turns}}; x = work_out(v[1:], now) if is_formula(v) else v; setattr(c, path, math.radians(x)); used = names_in(v[1:]) if is_formula(v) else set()
@@ -238,7 +252,7 @@ class Assembly:
         d = c.driver_add(path).driver; d.type = 'SCRIPTED'; mine = {q['as']: q['name'] for q in self.controls}
         for n in sorted(names_in(text)):
             w = d.variables.new(); w.name = n; t = w.targets[0]
-            if n in turns: w.type = 'TRANSFORMS'; t.id = self.rigs[g['name']]; t.bone_target = self.bone(g, turns[n]['bone']).name; t.transform_type = 'ROT_' + turns[n]['axis'].upper(); t.transform_space = 'LOCAL_SPACE'; t.rotation_mode = 'YXZ'
+            if n in turns: w.type = 'TRANSFORMS'; t.id = self.still.get(g['name'], self.rigs[g['name']]); t.bone_target = self.bone(g, turns[n]['bone']).name; t.transform_type = 'ROT_' + turns[n]['axis'].upper(); t.transform_space = 'LOCAL_SPACE'; t.rotation_mode = 'YXZ'
             else: t.id, t.data_path = (self.root, f'["{mine[n]}"]') if n in mine else (self.workings, f'["{n}"]')
         d.expression = text
 
@@ -323,6 +337,7 @@ class Assembly:
         for g in r.get('rigs', []):
             self.bones(g)
             if self.live: self.drive(self.rigs[g['name']], 'hide_viewport', -1, '1-VIS')
+        for o in self.still.values(): o.hide_viewport = True
         for p in todo:
             if p.get('helper') or p.get('cutter'): self.pieces[p['name']].hide_viewport = True   # hide_set isn't kept where this is linked
         for o in self.curves.values():
@@ -382,7 +397,7 @@ class Assembly:
             holder = self.places[p['splits']['on']]; n = bpy.data.objects.new(f'{o.name}, {p["splits"]["name"]}', self.check(p['name'], me) if not me.get('checked') else me); [n.__setitem__(k, o[k]) for k in o.keys()]; me['checked'] = 1; o.users_collection[0].objects.link(n); n.parent = holder; n.matrix_local = holder.matrix_world.inverted() @ o.matrix_world
         for p in self.r.get('pieces', []):
             if (p.get('cutter') or p.get('helper')) and p['name'] in self.pieces: bpy.data.objects.remove(self.pieces[p['name']])
-        for o in self.rigs.values(): bpy.data.objects.remove(o)   # the shapes are already posed
+        for o in [*self.still.values(), *self.rigs.values()]: bpy.data.objects.remove(o)   # the shapes are already posed
         for o in self.curves.values():
             if not o.library: bpy.data.objects.remove(o)
         self.motions()
@@ -473,7 +488,7 @@ def make(recipe, library, out, title=None, level=None, settings=None, swap=None,
             for k in ('checked', 'open'):
                 if k in m and not m.library: del m[k]
     else:
-        wrong = [(o.name, f.data_path) for o in bpy.data.objects if not o.library and o.animation_data for f in o.animation_data.drivers if not f.driver.is_valid or not f.driver.is_simple_expression]
+        wrong = [(o.name, f.data_path) for o in bpy.data.objects if not o.library and o.animation_data for f in o.animation_data.drivers if not f.driver.is_valid or f.driver.type == 'SCRIPTED' and not f.driver.is_simple_expression]
         if wrong: stop(f'these formulas do not work as drivers: {wrong[:4]}')
     bpy.data.orphans_purge(do_recursive=True); [bpy.data.libraries.remove(x) for x in list(bpy.data.libraries) if not x.users_id]
     name = f'{title} - {level}' if level else recipe['name']; bpy.context.preferences.filepaths.save_version = 0; os.makedirs(out, exist_ok=True); bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, name + '.blend'), compress=True, relative_remap=True)

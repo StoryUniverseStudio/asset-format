@@ -137,6 +137,16 @@ class Recipes(unittest.TestCase):
             f, top = self.on(d, {'hello': 1}); self.assertTrue(any('unknown entry' in x for x in faults(whole(f, top), top, f.parent)))
             f.write_text(json.dumps({**GOOD, 'change': {}}))
             with self.assertRaisesRegex(Wrong, 'only means something with extends'): whole(f, top)
+    def test_extends_inside_another(self):   # an assembly that uses one which builds on another sees all of its controls
+        with tempfile.TemporaryDirectory() as d:
+            f, top = self.on(d, {}); (top / 'r').mkdir(); g = top / 'r/Room.json'; put = lambda **s: g.write_text(json.dumps({'recipe': 1, 'name': 'Room', 'uses': {'a': 'github:someone/a'}, 'assemblies': [{'name': 'x', 'from': 'a/A', 'settings': s}]}))
+            put(Width=1); self.assertEqual(faults(whole(g, top), top, g.parent), []); self.assertEqual([n for n, _, _ in family(g, top)], ['a/A.json', 'r/Room.json'])
+            put(Depth=1); self.assertIn('x sets Depth, which a/A does not have', faults(whole(g, top), top, g.parent))
+    def test_shift(self):
+        r = copy.deepcopy(GOOD); r['parts']['Bones'] = 'board/Bones'; r['rigs'] = [{'name': 'rig', 'from': 'board/Bones', 'object': 'Bones', 'shift': {'bone': 'hips', 'piece': 'floor'}}]; r['pieces'].append({'name': 'floor', 'part': 'Bones', 'helper': True, 'settings': {'Rig': {'unshifted': 'rig'}}})
+        self.assertEqual(faults(r), [])
+        for change, words in ((lambda r: r['pieces'][1]['settings'].update(Rig={'rig': 'rig'}), 'each would wait for the other'), (lambda r: r['rigs'][0]['shift'].update(piece='x'), 'no piece called x'), (lambda r: r['rigs'][0].pop('shift'), 'there is no unshifted called rig'), (lambda r: r['rigs'][0]['shift'].pop('bone'), 'bone')):
+            q = copy.deepcopy(r); change(q); got = faults(q); self.assertTrue(any(words in g for g in got), (words, got))
     def test_extends_twice(self):
         with tempfile.TemporaryDirectory() as d:
             f, top = self.on(d, {'pieces': [{'name': 'foot', 'part': 'Board'}]}); (top / 'c').mkdir(); g = top / 'c/C.json'; g.write_text(json.dumps({'recipe': 1, 'name': 'C', 'extends': 'a/A', 'uses': {'a': 'github:someone/a'}, 'change': {'pieces': {'top': {'show': 0}, 'foot': {'show': 0}}}}))

@@ -268,7 +268,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
             if isinstance(v, dict):
                 (kind, n), = v.items()
                 if kind == 'material': material(n, at)
-                elif kind != 'assembly' and n not in {'piece': pieces, 'collection': cols, 'curve': curves, 'rig': rigs}.get(kind, ()): bad(f'{at}, {k}: there is no {kind} called {n}')
+                elif kind != 'assembly' and n not in {'piece': pieces, 'collection': cols, 'curve': curves, 'rig': rigs, 'unshifted': [x for x, g in rigs.items() if 'shift' in g]}.get(kind, ()): bad(f'{at}, {k}: there is no {kind} called {n}')
             else: [value(x, f'{at}, {k}') for x in (v if isinstance(v, list) else [v])]
     def spot(p):
         at = p['name']; [value(v, f'{at}, {k}') for k in ('at', 'turn', 'scale') for v in p.get(k, [])]; value(p.get('show'), f'{at}, show')
@@ -304,6 +304,10 @@ def faults(recipe, library=None, beside=None, chosen=None):
     for g in r.get('rigs', []):
         at = g['name']; spot(g); file(g['from'], at); value(g.get('limits_on'), f'{at}, limits_on')
         if 'joints' in g and g['joints']['piece'] not in pieces: bad(f'{at}: there is no piece called {g["joints"]["piece"]}')
+        if 'shift' in g:
+            by = pieces.get(g['shift']['piece'])
+            if not by: bad(f'{at}: there is no piece called {g["shift"]["piece"]}')
+            elif any(v == {'rig': at} for q in [by, *by.get('then', [])] for v in q.get('settings', {}).values()): bad(f'{at} is shifted by {by["name"]}, so {by["name"]} has to use {{"unshifted": "{at}"}}, or each would wait for the other')
         for n in sorted(n for n, c in Counter(e['bone'] for e in g.get('limits', [])).items() if c > 1): bad(f'{at} limits {n} twice')
         for e in g.get('turns_with', []):
             value(e.get('share'), f'{at}, {e["bone"]}')
@@ -353,7 +357,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
         f = child(p['from'], library, beside) if library else None
         if library and not f: bad(f'{p["name"]}: there is no recipe for {p["from"]}'); continue
         if f:
-            inner = read(f); poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name']); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
+            inner = whole(f, library); poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name']); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
     for q in r.get('ready_made', []):
         mine = {c['name']: c for c in controls}; poses(q.get('pose', {}), rigs, q['name'])
         for k, v in q.get('settings', {}).items():

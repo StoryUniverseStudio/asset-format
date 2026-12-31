@@ -421,6 +421,7 @@ def recipe_faults(r, data):
         try: d = recipe.whole(r / f, r.parent)
         except (recipe.Wrong, OSError, ValueError) as e: out.append(f'{f}: {e}'); continue
         if d.get('rigs') and '$schema' in data and not since(data, 1, 8): out.append(f'{f} has rigs, so $schema should point to v1.8.0 or later')
+        if any('shift' in g for g in d.get('rigs', [])) and '$schema' in data and not since(data, 1, 10): out.append(f'{f} has a rig with shift, so $schema should point to v1.10.0 or later')
         if 'extends' in d and '$schema' in data and not since(data, 1, 9): out.append(f'{f} has extends, so $schema should point to v1.9.0 or later')
         wrong = recipe.faults(d, r.parent, r); out += [f'{f}: {w}' for w in wrong[:10]]
         if wrong: continue
