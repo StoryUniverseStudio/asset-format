@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.7.2'   # the same as the asset-format release it comes in
+VERSION = '1.7.3'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -345,6 +345,7 @@ def preset(q, data, folder, library, out, level):
     if kind == 'object': first = a.load(where, 'objects', title); o = first.copy(); o.name = name; o.animation_data_clear(); o.matrix_basis = Matrix()
     else: first = None; o = bpy.data.objects.new(name, bpy.data.meshes.new(name)); md = o.modifiers.new(title, 'NODES'); md.node_group = a.load(where, 'node_groups', title)
     s.collection.objects.link(o); md = o.modifiers[0]; ids = {t.name: t for t in md.node_group.interface.items_tree if t.item_type == 'SOCKET' and t.in_out == 'INPUT'}; put = lambda k, v: setattr(getattr(md.properties.inputs, ids[k].identifier), 'value', v)
+    moving = [q['offer'], {'kind': 'node_group', 'name': md.node_group.name}]   # an object moves with the settings of the node group it's made with
     if kind == 'node_group':   # its slots start with the materials of the object in the same file
         for e in offers:
             if e['kind'] != 'object' or e['file'] != file: continue
@@ -369,7 +370,7 @@ def preset(q, data, folder, library, out, level):
             full = os.path.relpath(at, os.path.realpath(library))[:-6]; small = recipes.material_file(library, full, level)
             if os.path.realpath(small) != at: me.materials[i] = a.load(os.path.relpath(str(small), library)[:-6], 'materials', m.name)
         me.uv_layers.active = me.uv_layers.get('UVMap') or me.uv_layers.active
-    o['preset'] = f'{repo}/{q["id"]}'; lost = {m['setting']: {'kind': m['kind'], 'of': title} for m in data.get('movement', []) if m['offer'] == q['offer']}
+    o['preset'] = f'{repo}/{q["id"]}'; lost = {m['setting']: {'kind': m['kind'], 'of': m['offer']['name']} for m in data.get('movement', []) if m['offer'] in moving}
     if lost and not len(o.modifiers): o['motion_lost'] = lost
     o.asset_mark(); [bpy.data.objects.remove(x) for x in list(bpy.data.objects) if x != o]; bpy.data.orphans_purge(do_recursive=True); [bpy.data.libraries.remove(x) for x in list(bpy.data.libraries) if not x.users_id]
     bpy.context.preferences.filepaths.save_version = 0; os.makedirs(out, exist_ok=True); bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, f'{name} - {level}.blend'), compress=True, relative_remap=True); print('MADE', name, level, len(o.data.polygons) if o.type == 'MESH' else '', 'faces')

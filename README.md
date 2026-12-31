@@ -266,6 +266,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.7.3:** a fixed shape made from an object now says which movements it lost, as one made from a node group already did. `compare.py` no longer stops on a piece with nothing in it. It names pieces that are empty in both files, and counts one that is empty in only one file as a difference. The shapes themselves come out the same as before
 - **1.7.2:** `check` no longer asks for `motion` on a control that only limits how far something else moves, and `splits` keeps each moving piece whole
 - **1.7.1:** a preset can name an object in the part's own file, such as an outline. Fixed shapes use the smaller pictures for Standard and Background, as assemblies already did
 - **1.7.0:** a part's common sizes can be data, in `presets`, and `compile.py` makes fixed shapes from them. `movement` lists what a part can open, turn or bend, and fixed shapes say what they lost. `provides` and `needs` say which assets work together, and `fits` compares them. Everything that worked before still builds the same
