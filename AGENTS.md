@@ -7,11 +7,11 @@ Defines `asset.json`, which says what a 3D asset repository is and which other r
 | File | What it is |
 |---|---|
 | `asset.schema.json` | The rules. **This is the master** |
-| `asset_tool.py` | `check`, `fetch`, `tree`, `describe` and `catalogue`. Uses only Python's standard library and git, plus Blender for part of `check` |
+| `asset_tool.py` | `check`, `fetch`, `tree`, `describe`, `fits` and `catalogue`. Uses only Python's standard library and git, plus Blender for part of `check` |
 | `AGENT_GUIDE.md` | What agents need for any asset. Asset repositories link to it |
 | `RECIPES.md`, `recipe.schema.json` | How an assembly is described as data. The page explains it, and the schema is **the master** for its form |
 | `recipe.py` | Checks recipes and lists the files they need. `compile.py` uses it too |
-| `compile.py` | Turns recipes into Blender files. Runs in Blender |
+| `compile.py` | Turns recipes and presets into Blender files. Runs in Blender |
 | `compare.py` | Compares two sets of Blender files, piece by piece. Runs in Blender |
 | `test_recipe.py` | Tests for `recipe.py`. Run `python3 test_recipe.py` |
 | `test_asset_tool.py` | Tests for the tool. Run `python3 test_asset_tool.py` |
@@ -30,6 +30,7 @@ Read `interface` in its `asset.json`: what to link, every setting with its limit
 - Point `$schema` to v1.3.0 or later for anything new or rebuilt. That turns on the checks for copies and for `interface`. Only do it once the asset really links to its parts.
 - `recipes`: the recipes in the top folder, for an assembly that has them. `dependencies.build` then lists what they name, plus `asset-format`. `$schema` must point to v1.6.0 or later, and each recipe needs `uses`.
 - Run `python3 asset_tool.py describe <folder> --write` after the last change to the Blender files. Write only `attachments` yourself. For an asset whose recipes have `uses`, it writes `dependencies` too.
+- `presets`, `movement`, `provides`, `needs`: write these yourself. `$schema` must point to v1.7.0 or later. Never change a preset's `id` or drop one, and never drop a version from `provides`, because other files name them. `check` treats that as a change that breaks things.
 - `dependencies.open`: what the Blender files link to directly. What those link to is found through their own lists. `dependencies.build`: what the recipes or scripts load.
 - Build with the latest version of every part, and list the versions that were really used. `python3 asset_tool.py catalogue ..` shows which assets were made with older parts.
 - Textures and other included work go in `sources`, not in `dependencies`.

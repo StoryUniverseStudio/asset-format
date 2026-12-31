@@ -111,6 +111,10 @@
      "motion": {
       "type": "boolean",
       "description": "True if it opens, slides or turns something, such as a drawer. Ready-made versions then record how far each part can go"
+     },
+     "motion_lost": {
+      "type": "boolean",
+      "description": "True if it moves something in a way that motion can't describe, such as a blind folding up. Ready-made versions then say that they lost it"
      }
     }
    }

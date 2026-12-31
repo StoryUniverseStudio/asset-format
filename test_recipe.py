@@ -96,5 +96,7 @@ class Recipes(unittest.TestCase):
         self.assertEqual(self.go({'turn': [math.pi / 2, 0, '=O']})['axis'], [0, 1, 0])   # standing on end, so up is its own Y
         for p in ({'at': ['=O', 0, 0], 'turn': ['=O', 0, 0]}, {'turn': ['=O', '=O', 0]}, {'at': ['=cos(O)', '=sin(O)', 0]}, {'at': ['=O', 0, 0], 'scale': [2, 1, 1]}):
             with self.assertRaises(Wrong): self.go(p)
+    def test_motion_lost(self):
+        r = copy.deepcopy(GOOD); r['controls'][0]['motion_lost'] = True; self.assertEqual(faults(r), []); self.bad(lambda r: r['controls'][0].update(motion_lost=True, motion=True), 'only be one')
 
 if __name__ == '__main__': unittest.main()

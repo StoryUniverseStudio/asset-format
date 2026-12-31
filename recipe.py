@@ -174,6 +174,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
         for ends in (known, low, high):
             try: ends[k] = work_out(v[1:], ends) if is_formula(v) else v
             except Wrong: ends[k] = 0
+    [bad(f'{c["name"]} has both motion and motion_lost. It can only be one') for c in controls if c.get('motion') and c.get('motion_lost')]
     places, pieces, cols = ({p['name']: p for p in r.get(k, [])} for k in ('places', 'pieces', 'collections')); curves = r.get('curves', {})
     parts, mats = r.get('parts', {}), r.get('materials', {}); seen_parts, seen_mats = set(), set()
     def file(where, at):

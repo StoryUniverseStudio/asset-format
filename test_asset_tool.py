@@ -162,4 +162,42 @@ class Folders(unittest.TestCase):
         old = T.TOO_BIG; self.addCleanup(lambda: setattr(T, 'TOO_BIG', old)); T.TOO_BIG = 2000; (self.top / 'box/huge.bin').write_bytes(b'x' * 3000); self.expect('too big for git')
     def test_other_repository(self): self.git('wood', 'remote', 'add', 'origin', 'https://github.com/else/wood.git'); c, o = self.run_(T.walk, self.top / 'box', False, True); self.assertEqual(c, 1); self.assertIn('different repository', o)
 
+class Named(unittest.TestCase):
+    """Presets, movement, provides and needs."""
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(); self.addCleanup(self.dir.cleanup); self.r = Path(self.dir.name).resolve(); (self.r / 'spec.json').write_text('{}')
+        of = {'kind': 'node_group', 'name': 'Box'}; settings = [{'name': 'Width', 'type': 'number', 'default': .5, 'min': 0, 'max': 2.5}, {'name': 'Pegs', 'type': 'integer', 'default': 1, 'min': 0, 'max': 4}, {'name': 'Lid', 'type': 'choice', 'default': 'Flat', 'choices': ['Flat', 'Domed']}, {'name': 'Open', 'type': 'number', 'default': 0, 'min': 0, 'max': 1}, {'name': 'Fit', 'type': 'boolean', 'default': False}, {'name': 'On', 'type': 'object'}]
+        self.d = {**copy.deepcopy(GOOD), '$schema': 'https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.7.0/asset.schema.json',
+                  'interface': {'offers': [{'name': 'Box', 'kind': 'object', 'file': 'Box.blend'}, {'name': 'Box', 'kind': 'node_group', 'file': 'Box.blend', 'settings': settings, 'slots': ['Wood']}]},
+                  'presets': [{'id': 'wide-box', 'name': 'Wide box', 'offer': of, 'settings': {'Width': 2, 'Lid': 'Domed'}, 'materials': {'Wood': 'wood/Wood:Old wood'}}], 'movement': [{'offer': of, 'setting': 'Open', 'kind': 'turn'}],
+                  'provides': [{'specification': 'github:someone/box/peg-fit', 'version': 1, 'offer': of, 'settings': {'Fit': True}, 'file': 'spec.json'}], 'needs': [{'specification': 'studio:shelf/rail', 'versions': [1, 3], 'offer': of}]}
+    def test_good(self): self.assertEqual(T.problems(self.d), []); self.assertEqual(T.named_faults(self.r, self.d), [])
+    def test_shape(self):
+        for k, change in (('presets', {'id': 'Wide Box'}), ('presets', {'name': '../x'}), ('presets', {'offer': 'Box'}), ('presets', {'offer': {'name': 'Box'}}), ('presets', {'materials': {'Wood': '../wood/Wood:Old'}}), ('movement', {'kind': 'wobble'}), ('provides', {'version': '1'}), ('provides', {'version': 0}),
+                          ('provides', {'specification': 'peg-fit'}), ('provides', {'file': '../spec.json'}), ('needs', {'versions': []}), ('needs', {'versions': '>=1'}), ('needs', {'version': 1})):
+            d = copy.deepcopy(self.d); d[k][0].update(change); self.assertTrue(T.problems(d), (k, change))
+    def test_faults(self):
+        gone = {'kind': 'collection', 'name': 'Box'}
+        for k, change, words in (('presets', {'settings': {'Height': 1}}, 'does not have'), ('presets', {'settings': {'Width': 9}}, 'cannot be 9'), ('presets', {'settings': {'Width': True}}, 'a number'), ('presets', {'settings': {'Pegs': 1.5}}, 'whole number'), ('presets', {'settings': {'Lid': 'Round'}}, "'Round'"), ('presets', {'settings': {'Fit': 1}}, 'true or false'), ('presets', {'settings': {'On': 'x'}}, 'from data'),
+                                 ('presets', {'settings': {'Detail': 'Hero'}}, 'level'), ('presets', {'offer': gone}, 'node group or an object'), ('presets', {'materials': {'Iron': 'wood/Wood:Old wood'}}, 'slots'), ('presets', {'materials': {'Wood': 'oak/Oak:Oak'}}, 'dependencies.open'), ('movement', {'setting': 'Shut'}, 'does not have'),
+                                 ('provides', {'offer': gone}, 'not in interface'), ('provides', {'file': 'lost.json'}, 'no lost.json'), ('provides', {'specification': 'github:other/box/peg-fit'}, 'only the repository'), ('provides', {'settings': {'Fat': True}}, 'does not have'), ('needs', {'offer': gone}, 'not in interface')):
+            d = copy.deepcopy(self.d); d[k][0].update(change); got = T.named_faults(self.r, d); self.assertTrue(any(words in g for g in got), (k, change, got))
+        d = copy.deepcopy(self.d); d['presets'].append({**d['presets'][0], 'id': 'other'}); self.assertTrue(any('two presets' in g for g in T.named_faults(self.r, d)))
+        d = copy.deepcopy(self.d); del d['provides'][0]['file']; self.assertTrue(any('should say where' in g for g in T.named_faults(self.r, d)))
+        d = copy.deepcopy(self.d); d['interface']['offers'].append(d['interface']['offers'][1]); self.assertTrue(any('more than once' in g for g in T.named_faults(self.r, d)))
+        d = copy.deepcopy(self.d); d['$schema'] = d['$schema'].replace('1.7', '1.6'); self.assertTrue(any('v1.7.0' in g for g in T.named_faults(self.r, d)))
+    def test_lost(self):
+        new = copy.deepcopy(self.d); new['presets'][0]['name'] = 'Broad box'; self.assertEqual(T.lost_names(self.d, new), [])
+        new['presets'][0]['id'] = 'broad'; new['provides'][0]['version'] = 2; got = T.lost_names(self.d, new); self.assertEqual(len(got), 2); self.assertIn('wide-box', got[0]); self.assertIn('peg-fit 1', got[1])
+    def test_silent(self):
+        moving = {'blind': {'Lowered'}, 'wall': set()}.get; d = {'controls': [{'name': 'Blind down', 'as': 'B'}, {'name': 'Width', 'as': 'W'}], 'worked_out': {'half': '=B/2', 'low': '=half+0.1'}, 'parts': {'Blind': 'blind/Blind', 'Wall': 'wall/Wall'},
+             'pieces': [{'name': 'wall', 'part': 'Wall', 'settings': {'Lowered': '=B'}}, {'name': 'blind', 'part': 'Blind', 'settings': {'Lowered': '=low', 'Width': '=W'}}]}
+        got = T.silent(d, moving); self.assertEqual(len(got), 1); self.assertIn('Blind down moves Lowered on blind', got[0])
+        for k in ('motion', 'motion_lost'): self.assertEqual(T.silent({**d, 'controls': [{**d['controls'][0], k: True}, d['controls'][1]]}, moving), [])
+    def test_fits(self):
+        rail = lambda v: {'name': 'rail', 'provides': [{'specification': 'studio:shelf/rail', 'version': v, 'offer': {'kind': 'object', 'name': 'Rail'}, 'settings': {'Long': True}}]}
+        self.assertEqual(T.fits({}, []), []); got = T.fits(self.d, [rail(3)])[0]; self.assertEqual((got['state'], got['by'][0]['settings']), ('met', {'Long': True}))
+        for v in (2, 4): got = T.fits(self.d, [rail(v)])[0]; self.assertEqual((got['state'], got['by'], got['other_versions']), ('missing', [], [v]))
+        self.assertEqual(T.fits(self.d, [{'name': 'plain'}])[0]['state'], 'missing')
+
 if __name__ == '__main__': unittest.main()

@@ -4,6 +4,8 @@
 
 --library is where the repositories sit side by side: without it, the folder above the recipe's own. --out is where the files go: without it, beside the recipe.
 Without --make, it makes the adjustable file and every ready-made one. RECIPES.md describes recipes.
+
+Give it an asset.json instead to make a part's presets: compile.py -- leather-strap/asset.json --make "Belt 1000:Hero"
 """
 import json, os, sys
 import bmesh, bpy
@@ -14,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.6.2'   # the same as the asset-format release it comes in
+VERSION = '1.7.0'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -311,7 +313,8 @@ class Assembly:
         if not self.inside: [bpy.data.node_groups.remove(n) for n in list(bpy.data.node_groups) if not n.library]
 
     def motions(self):   # nothing in a ready-made version follows the controls any more, so each thing that could move says how far
-        marked, seen = [c for c in self.controls if c.get('motion')], {}
+        marked, seen = [c for c in self.controls if c.get('motion')], {}; lost = {c['name']: {'of': self.called if self.inside else self.title} for c in self.controls if c.get('motion_lost')}
+        if lost: self.root['motion_lost'] = lost
         if not marked: return
         def known(v, c):   # worked out once for each value, because a room has a thousand pieces
             if (c['as'], v) not in seen:
@@ -324,10 +327,53 @@ class Assembly:
             if got: o['motion'] = got
 
     def split(self, o, me, how):   # leaves the points that stay still, and returns the ones that move with a setting
-        md = o.modifiers[0]; s = next(s for s in md.node_group.interface.items_tree if s.item_type == 'SOCKET' and s.name == how['setting']); q = getattr(md.properties.inputs, s.identifier); was = q.value; q.value = was + .5; o.update_tag(); bpy.context.view_layer.update(); moved = self.shape(o); q.value = was; o.update_tag(); bpy.context.view_layer.update()
+        md = o.modifiers[0]; s = next(s for s in md.node_group.interface.items_tree if s.item_type == 'SOCKET' and s.name == how['setting']); q = getattr(md.properties.inputs, s.identifier); was = q.value; q.value = was + .5 if was + .5 <= s.max_value else was - .5; o.update_tag(); bpy.context.view_layer.update(); moved = self.shape(o); q.value = was; o.update_tag(); bpy.context.view_layer.update()
         goes = [(a.co - b.co).length > 1e-6 for a, b in zip(me.vertices, moved.vertices)]; bpy.data.meshes.remove(moved); other = me.copy()
         for m, keep in ((me, False), (other, True)): bm = bmesh.new(); bm.from_mesh(m); bm.verts.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[v for v, g in zip(bm.verts, goes) if g != keep], context='VERTS'); bm.to_mesh(m); bm.free()
         return other
+
+
+def preset(q, data, folder, library, out, level):
+    """One fixed shape from a part's own settings. A part that makes a volume, such as smoke, keeps its settings, because Blender can't store a finished one."""
+    bpy.ops.wm.read_factory_settings(use_empty=True); s = bpy.context.scene; s.unit_settings.system = 'METRIC'; name, kind, title = q['name'], q['offer']['kind'], q['offer']['name']
+    a = Assembly({'name': name}, library, name, level); repo = os.path.basename(folder); offers = data['interface']['offers']; file = next(o['file'] for o in offers if (o['kind'], o['name']) == (kind, title)); own = os.path.join(folder, file); where = f'{repo}/{file[:-6]}'
+    if kind == 'object': first = a.load(where, 'objects', title); o = first.copy(); o.name = name; o.animation_data_clear(); o.matrix_basis = Matrix()
+    else: first = None; o = bpy.data.objects.new(name, bpy.data.meshes.new(name)); md = o.modifiers.new(title, 'NODES'); md.node_group = a.load(where, 'node_groups', title)
+    s.collection.objects.link(o); md = o.modifiers[0]; ids = {t.name: t for t in md.node_group.interface.items_tree if t.item_type == 'SOCKET' and t.in_out == 'INPUT'}; put = lambda k, v: setattr(getattr(md.properties.inputs, ids[k].identifier), 'value', v)
+    if kind == 'node_group':   # its slots start with the materials of the object in the same file
+        for e in offers:
+            if e['kind'] != 'object' or e['file'] != file: continue
+            m = a.load(where, 'objects', e['name']).modifiers
+            if len(m) and m[0].type == 'NODES' and m[0].node_group == md.node_group:
+                [put(k, getattr(m[0].properties.inputs, t.identifier).value) for k, t in ids.items() if t.socket_type == 'NodeSocketMaterial']; break
+    for k, v in {**q['settings'], **({'Detail': level} if 'Detail' in ids else {})}.items():
+        if k not in ids: stop(f'{name} sets {k}, which {title} does not have')
+        put(k, v)
+    for k, m in q.get('materials', {}).items():
+        if k not in ids: stop(f'{name} has a material for {k}, which {title} does not have')
+        w, _, n = m.partition(':'); put(k, a.load(os.path.relpath(str(recipes.material_file(library, w, level)), library)[:-6], 'materials', n))
+    o.update_tag(); bpy.context.view_layer.update(); e = o.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    if e.evaluated_geometry().volume is None:
+        me = a.shape(o); me['open'] = int(q.get('open', False)); a.check(name, me); del me['open']
+        old = o.data; o.modifiers.clear(); o.data = me; me.name = name
+        if not old.library and not old.users: bpy.data.meshes.remove(old)
+        for i, m in enumerate(me.materials):   # plain placeholders come along. Real materials stay linked
+            if m.library and os.path.realpath(bpy.path.abspath(m.library.filepath)) == os.path.realpath(own): me.materials[i] = next((x for x in bpy.data.materials if not x.library and x.name == m.name), None) or m.copy()
+        me.uv_layers.active = me.uv_layers.get('UVMap') or me.uv_layers.active
+    o['preset'] = f'{repo}/{q["id"]}'; lost = {m['setting']: {'kind': m['kind'], 'of': title} for m in data.get('movement', []) if m['offer'] == q['offer']}
+    if lost and not len(o.modifiers): o['motion_lost'] = lost
+    o.asset_mark(); [bpy.data.objects.remove(x) for x in list(bpy.data.objects) if x != o]; bpy.data.orphans_purge(do_recursive=True); [bpy.data.libraries.remove(x) for x in list(bpy.data.libraries) if not x.users_id]
+    bpy.context.preferences.filepaths.save_version = 0; os.makedirs(out, exist_ok=True); bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, f'{name} - {level}.blend'), compress=True, relative_remap=True); print('MADE', name, level, len(o.data.polygons) if o.type == 'MESH' else '', 'faces')
+
+
+def presets(path, library, out, only):
+    import asset_tool
+    folder = os.path.dirname(os.path.abspath(path)); data, bad = asset_tool.read(folder); bad = bad or asset_tool.named_faults(asset_tool.Path(folder).resolve(), data)
+    if bad: stop('\n'.join(bad))
+    jobs = [(q, l) for q in data.get('presets', []) for l in LEVELS]; names = {f'{q[k]}:{l}': (q, l) for q, l in jobs for k in ('id', 'name')}; lost = [j for j in only or () if j not in names]
+    if not jobs: stop('it has no presets')
+    if lost: stop(f'there is no preset {lost[0]}')
+    for q, l in [names[j] for j in only] if only else jobs: preset(q, data, folder, library, out, l)
 
 
 BESIDE = ''   # the folder of the recipe being built
@@ -354,6 +400,7 @@ def main():
     p = argparse.ArgumentParser(prog='compile.py'); p.add_argument('recipe'); p.add_argument('--library'); p.add_argument('--out'); p.add_argument('--make', action='append')
     k = p.parse_args(sys.argv[sys.argv.index('--') + 1:]); BESIDE = os.path.dirname(os.path.abspath(k.recipe)); library = os.path.abspath(k.library or os.path.dirname(BESIDE)); out = os.path.abspath(k.out or BESIDE)
     print('compile.py', VERSION)
+    if os.path.basename(k.recipe) == 'asset.json': presets(k.recipe, library, out, k.make); return
     recipes.family(k.recipe, library, k.make)   # everything inside it is sound too, and agrees on where things come from
     recipe = recipes.load(k.recipe, library, recipes.pick(recipes.read(k.recipe), k.make)); ready = {q['name']: q for q in recipe.get('ready_made', [])}
     for job in k.make or ['adjustable', *(f'{n}:{l}' for n, q in ready.items() for l in q.get('levels', LEVELS))]:

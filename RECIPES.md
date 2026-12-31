@@ -110,6 +110,7 @@ New in 1.6.0. A program that shows a control to people needs more than a number.
 | `"choices": [{"value": 0, "name": "Left"}, {"value": 1, "name": "Right"}]` | Says what each number means. Blender lists them in the control's tooltip. Every whole number from `min` to `max` needs one, in order. Each can have an `id` |
 | `"on_off": true` | 0 is off and 1 is on |
 | `"motion": true` | It opens, slides or turns something, such as a drawer or a lid |
+| `"motion_lost": true` | It moves something in a way that `motion` can't describe, such as a blind folding up |
 | `"id": "drawer_side"` | A name for other programs that never changes. Without it, the control's name is its identity |
 
 **In Blender, a control with choices is still a plain number.** Blender can show a menu instead, but don't use one: adding or removing a menu makes Blender drop the choices already saved in files that link to the assembly.
@@ -128,6 +129,10 @@ New in 1.6.0. A program that shows a control to people needs more than a number.
 - The limits hold while the other controls stay as they were built. A closed fridge door also holds its inner door shut, for example.
 
 A motion control has to slide things in a straight line or turn them round one axis. The compiler stops if it does anything else. On a control that is only passed to an assembly inside, leave `motion` out: the inner recipe marks its own.
+
+For movement that isn't one slide or turn, use `motion_lost` instead. Ready-made versions then have a `motion_lost` property on their top object, naming the control, so it's clear that this movement is only in the adjustable file.
+
+Parts list their moving settings under `movement` in their `asset.json`. For an assembly whose `$schema` is v1.7.0 or later, `check` fails if a control reaches one of them without `motion` or `motion_lost`.
 
 ### A piece
 

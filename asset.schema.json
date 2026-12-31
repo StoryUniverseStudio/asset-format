@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.4.0/asset.schema.json",
+  "$id": "https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.7.0/asset.schema.json",
   "title": "asset.json, format 1",
   "description": "What a 3D asset repository is, and which other repositories it needs.",
   "type": "object",
@@ -121,6 +121,69 @@
         }
       }
     },
+    "presets": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "description": "Named settings worth keeping, such as a common size. compile.py makes a ready-made version from any of them. New in 1.7.0.",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "offer", "settings"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id", "description": "Never changes, even if the name does." },
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.,()-]*$", "description": "What the object and its file are called." },
+          "offer": { "$ref": "#/$defs/offer" },
+          "settings": { "type": "object", "description": "Settings of that offer. Anything left out keeps its starting value. Not Detail, which comes from the level being made." },
+          "materials": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*/[^:]+:.+$" }, "description": "Real materials for its slots, as repository/File:Material. Without it, they stay plain placeholders." },
+          "open": { "type": "boolean", "description": "True if the shape is meant to have open edges. Otherwise gaps stop the build." },
+          "about": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "movement": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "description": "The settings that open, turn or bend something. A preset is one fixed shape, so it loses them. New in 1.7.0.",
+      "items": {
+        "type": "object",
+        "required": ["offer", "setting", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "offer": { "$ref": "#/$defs/offer" },
+          "setting": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["slide", "turn", "shape"], "description": "Shape means that it bends, folds or gathers, and cannot be described as one slide or turn." },
+          "about": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "provides": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "description": "Specifications that something here follows, so that things made for them fit it. New in 1.7.0.",
+      "items": {
+        "type": "object",
+        "required": ["specification", "version", "offer"],
+        "additionalProperties": false,
+        "properties": {
+          "specification": { "$ref": "#/$defs/specification" },
+          "version": { "type": "integer", "minimum": 1 },
+          "offer": { "$ref": "#/$defs/offer" },
+          "settings": { "type": "object", "description": "What to set to get it, if anything." },
+          "file": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.,()-]*(/[A-Za-z0-9_][A-Za-z0-9 _.,()-]*)*$", "description": "The specification itself, in the repository that owns it. Others leave it out." }
+        }
+      }
+    },
+    "needs": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "description": "Specifications that something here has to be used with. These are not dependencies: nothing is downloaded because of them. New in 1.7.0.",
+      "items": {
+        "type": "object",
+        "required": ["specification", "versions", "offer"],
+        "additionalProperties": false,
+        "properties": {
+          "specification": { "$ref": "#/$defs/specification" },
+          "versions": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "integer", "minimum": 1 }, "description": "Every version it works with. Nothing is guessed from higher or lower numbers." },
+          "offer": { "$ref": "#/$defs/offer" }
+        }
+      }
+    },
     "release_files": {
       "type": "object",
       "description": "Files too big for git, attached to the GitHub release of this version. The key is where the file belongs in this repository.",
@@ -153,6 +216,15 @@
     }
   },
   "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "specification": { "type": "string", "pattern": "^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$", "description": "Its name, starting with the source that owns it, such as github:owner/repository/name." },
+    "offer": {
+      "type": "object",
+      "required": ["kind", "name"],
+      "additionalProperties": false,
+      "description": "One entry in interface offers. It needs both, because an object and a node group can have the same name.",
+      "properties": { "kind": { "enum": ["node_group", "collection", "object", "material"] }, "name": { "type": "string", "minLength": 1 } }
+    },
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
     "blend": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.,()-]*\\.blend$" },
     "names": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },

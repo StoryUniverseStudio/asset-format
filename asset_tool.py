@@ -7,6 +7,7 @@
   asset_tool.py describe FOLDER [--write]  show the interface entry its Blender files give, or write it into asset.json.
                                            For an asset with recipes that say where parts come from, --write fills in dependencies too
   asset_tool.py catalogue LIBRARY          list every asset in a folder, what uses it, and which were made with older parts
+  asset_tool.py fits FOLDER FOLDER...      show whether what the first one needs is provided by the others
 
 --build includes what is only needed to rebuild it from its scripts.
 Set BLENDER to the Blender program if the check can't find it.
@@ -332,6 +333,63 @@ def breaks(old, new):
             out += [f'{at} lost the {k[:-1]} {x}' for x in o.get(k, []) if x not in n.get(k, [])]
     return out
 
+def lost_names(old, new):
+    """Presets and specifications that a release no longer has. Other files name them too."""
+    out = [f'the preset {q["id"]} is gone' for q in old.get('presets', []) if q['id'] not in {p['id'] for p in new.get('presets', [])}]; key = lambda p: (p['specification'], p['version'], p['offer']['kind'], p['offer']['name'])
+    return out + [f'{p["offer"]["name"]} no longer provides {p["specification"]} {p["version"]}' for p in old.get('provides', []) if key(p) not in {key(q) for q in new.get('provides', [])}]
+
+def value_fault(s, v):
+    """What's wrong with a value for a setting, or None."""
+    k = s['type']; number = isinstance(v, (int, float)) and not isinstance(v, bool)
+    if k in ('object', 'other'): return 'cannot be set from data'
+    if k == 'choice' or k == 'text': return None if isinstance(v, str) and v in s.get('choices', [v]) else f'cannot be {v!r}'
+    if k == 'boolean': return None if isinstance(v, bool) else 'should be true or false'
+    if k == 'vector': return None if isinstance(v, list) and len(v) in (2, 3, 4) and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v) else 'should be a list of numbers'
+    if not number or k == 'integer' and not isinstance(v, int): return 'should be a whole number' if k == 'integer' else 'should be a number'
+    return f'cannot be {v}' if v < s.get('min', v) - 1e-6 or v > s.get('max', v) + 1e-6 else None
+
+def named_faults(r, data):
+    """What's wrong with presets, movement, provides and needs. Each has to point to exactly one thing the asset offers, and to settings it has."""
+    out = []; used = [k for k in ('presets', 'movement', 'provides', 'needs') if k in data]; offers = data.get('interface', {}).get('offers', [])
+    if used and '$schema' in data and not since(data, 1, 7): out.append(f'it has {used[0]}, so $schema should point to v1.7.0 or later')
+    def offer(at, e):
+        got = [o for o in offers if (o['kind'], o['name']) == (e['offer']['kind'], e['offer']['name'])]
+        if len(got) != 1: out.append(f'{at} is for the {e["offer"]["kind"]} {e["offer"]["name"]}, which {"is offered more than once" if got else "is not in interface offers"}')
+        return got[0] if len(got) == 1 else None
+    def settings(at, o, values):
+        have = {s['name']: s for s in o.get('settings', [])}
+        for k, v in values.items():
+            if k not in have: out.append(f'{at} sets {k}, which {o["name"]} does not have')
+            elif value_fault(have[k], v): out.append(f'{at}: {k} {value_fault(have[k], v)}')
+    for q in data.get('presets', []):
+        at = f'preset {q["id"]}'; o = offer(at, q)
+        if q['offer']['kind'] not in ('node_group', 'object'): out.append(f'{at} has to be for a node group or an object'); continue
+        if o: settings(at, o, q['settings']); out += [f'{at} has a material for {m}, which is not one of its slots' for m in q.get('materials', {}) if m not in o.get('slots', [m])]
+        if 'Detail' in q['settings']: out.append(f'{at} sets Detail, which comes from the level being made')
+        out += [f'{at} uses {m.split("/")[0]}, but dependencies.open does not list it' for m in q.get('materials', {}).values() if m.split('/')[0] not in {n.split('/')[1] for n in data.get('dependencies', {}).get('open', {})}]
+    for k in ('id', 'name'):
+        all_ = [q[k].lower() for q in data.get('presets', [])]; out += [f'two presets have the {k} {x}' for x in sorted({x for x in all_ if all_.count(x) > 1})]
+    for q in data.get('movement', []):
+        o = offer(f'movement {q["setting"]}', q)
+        if o and q['setting'] not in {s['name'] for s in o.get('settings', [])}: out.append(f'movement names {q["setting"]}, which {o["name"]} does not have')
+    mine = 'github:' + '/'.join(data['repository'].split('/')[3:5]) + '/'; seen = set()
+    for q in data.get('provides', []):
+        at = f'provides {q["specification"]} {q["version"]}'; o = offer(at, q)
+        if o: settings(at, o, q.get('settings', {}))
+        if (own := q['specification'].startswith(mine)) != ('file' in q): out.append(f'{at}: ' + ('this repository owns it, so file should say where it is' if own else 'only the repository that owns it can give its file'))
+        if 'file' in q and not ((r / q['file']).is_file() and (r / q['file']).resolve().is_relative_to(r)): out.append(f'{at}: there is no {q["file"]}')
+        key = q['specification'], q['version'], q['offer']['kind'], q['offer']['name']; out += [f'{at} is there twice for {q["offer"]["name"]}'] if key in seen else []; seen.add(key)
+    for q in data.get('needs', []): offer(f'needs {q["specification"]}', q)
+    return out
+
+def fits(data, others):
+    """For each thing an asset needs: whether one of the others provides it. Names and version numbers have to be the same, and nothing is guessed."""
+    out = []
+    for q in data.get('needs', []):
+        same = [(d['name'], p) for d in others for p in d.get('provides', []) if p['specification'] == q['specification']]; good = [(n, p) for n, p in same if p['version'] in q['versions']]
+        out.append({'offer': q['offer'], 'specification': q['specification'], 'versions': q['versions'], 'state': 'met' if good else 'missing', 'by': [{'asset': n, 'offer': p['offer'], 'version': p['version'], **({'settings': p['settings']} if 'settings' in p else {})} for n, p in good], 'other_versions': sorted({p['version'] for _, p in same if p['version'] not in q['versions']})})
+    return out
+
 def before(r, version):
     """The asset.json of the release before this version, or None."""
     old = [t for t in tags(r) if order(t[1:]) < order(version)]
@@ -339,10 +397,23 @@ def before(r, version):
     try: return json.loads(git(r, 'show', f'{max(old, key=lambda t: order(t[1:]))}:asset.json').stdout)
     except ValueError: return None
 
+def silent(d, moving):
+    """Controls that move something inside a part, but don't say so. A ready-made version would lose that without anyone knowing. `d` is an expanded recipe, and `moving` gives a repository's moving settings."""
+    import recipe
+    behind, plain, out = {}, {c['as']: c['name'] for c in d.get('controls', []) if not c.get('motion') and not c.get('motion_lost')}, []
+    source = lambda v: set().union(*(behind.get(x, {x}) for x in recipe.names_in(v[1:]))) if recipe.is_formula(v) else set()   # the controls behind a formula
+    for n, v in d.get('worked_out', {}).items(): behind[n] = source(v)
+    for p in d.get('pieces', []):
+        for q in [p, *p.get('then', [])]:
+            where = d.get('parts', {}).get(q.get('part'))
+            for s in sorted(moving(where.split('/')[0]) & set(q.get('settings', {}))) if where else ():
+                out += [f'{plain[c]} moves {s} on {p["name"]}. Mark it with motion, or with motion_lost if ready-made versions cannot keep it' for c in sorted(source(q['settings'][s]) & set(plain))]
+    return out
+
 def recipe_faults(r, data):
     """What's wrong with an asset's recipes, and the repositories they use."""
     import recipe
-    out, uses = [], {'asset-format'} if data.get('recipes') else set()
+    out, uses = [], {'asset-format'} if data.get('recipes') else set(); moving = {}
     if data.get('recipes') and '$schema' in data and not since(data, 1, 4): out.append('it has recipes, so $schema should point to v1.4.0 or later')
     for f in data.get('recipes', []):
         try: d = recipe.read(r / f)
@@ -353,6 +424,7 @@ def recipe_faults(r, data):
         if since(data, 1, 6) and 'uses' not in d: out.append(f'{f}: it has no uses, so nothing says where its parts come from')
         if 'uses' in d and not since(data, 1, 6): out.append(f'{f} has uses, so $schema should point to v1.6.0 or later')
         out += [f'{f}: {n} comes from {recipe.source(ref)[0]}, which other people cannot get' for n, ref in d.get('uses', {}).items() if not recipe.source(ref)[0].startswith('github:')]
+        if since(data, 1, 7): out += [f'{f}: {w}' for w in silent(d, lambda n: moving.setdefault(n, {m['setting'] for m in (read(r.parent / n)[0] or {}).get('movement', [])}))]
         offer = next((o for o in data.get('interface', {}).get('offers', []) if o['name'] == d['name'] and o['kind'] == 'collection'), None)
         if not offer: out.append(f'{f}: no Blender file here offers {d["name"]}. Build its adjustable file'); continue
         near = lambda s: {c['name']: tuple(round(float(c[k]), 4) for k in ('default', 'min', 'max')) for c in s if all(isinstance(c.get(k), (int, float)) for k in ('default', 'min', 'max'))}
@@ -481,6 +553,7 @@ def check(folders):
                             else: bad.append(f'{Path(f).name} points outside the asset folders, to {t.name}')
                 bad += [f'files open {n}, but dependencies.open does not list it' for n in sorted(need - reachable(r, data))]
                 bad += [f'dependencies.open lists {n}, but no file uses it' for n in sorted(set(short['open']) - need)]
+            bad += named_faults(r, data)
             # links and interface
             told = data.get('interface')
             if told:
@@ -490,7 +563,7 @@ def check(folders):
                 saw = looked[str(r)]; bad += saw['faults']; notes += saw['notes']
                 if not told: bad.append('it has no interface. Run asset_tool.py describe --write')
                 elif saw['interface'] and {k: v for k, v in told.items() if k != 'attachments'} != saw['interface']: bad.append('interface does not match the Blender files. Run asset_tool.py describe --write')
-                old = before(r, data['version']) or {}; lost = breaks(old.get('interface', {}), told) if told else []; kept = old.get('version', '').split('.')[0] == data['version'].split('.')[0]
+                old = before(r, data['version']) or {}; lost = (breaks(old.get('interface', {}), told) if told else []) + lost_names(old, data); kept = old.get('version', '').split('.')[0] == data['version'].split('.')[0]
                 if lost: (bad if kept and since(data, 1, 6) else notes).extend(f'since version {old["version"]}, {x}. Anything that uses it could break' for x in lost)
             # what the scripts mention
             code = '\n'.join(p.read_text(encoding='utf-8') for p in sorted((r / 'source').glob('*.py')) if not p.name.startswith('._')) if (r / 'source').is_dir() else ''
@@ -566,6 +639,10 @@ if __name__ == '__main__':
     if len(a) == 2 and a[0] == 'describe' and not b: sys.exit(describe(a[1], w))
     if w: sys.exit(__doc__)
     if len(a) == 2 and a[0] == 'catalogue' and not b: print(pretty(catalogue(a[1]))); sys.exit()
+    if len(a) >= 3 and a[0] == 'fits' and not b:
+        got = [read(x) for x in a[1:]]; wrong = [f'{x}: {"; ".join(p)}' for x, (_, p) in zip(a[1:], got) if p]
+        if wrong: sys.exit('\n'.join(wrong))
+        ans = fits(got[0][0], [d for d, _ in got[1:]]); print(pretty(ans)); sys.exit(int(any(q['state'] != 'met' for q in ans)))
     if len(a) >= 2 and a[0] == 'check' and not b: sys.exit(check(a[1:]))
     if len(a) == 2 and a[0] in ('fetch', 'tree'): sys.exit(walk(a[1], b, a[0] == 'fetch'))
     sys.exit(__doc__)

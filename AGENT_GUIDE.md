@@ -51,9 +51,19 @@ getattr(modifier.properties.inputs, ids["Length"]).value = 1.2
 
 In Blender 5.3 the older `modifier["Socket_2"]` way fails. Units are metres and radians.
 
+Its common sizes are `presets` in its `asset.json`. To make one into a fixed shape:
+
+```
+blender -b --factory-startup --python-exit-code 1 -P compile.py -- "../<asset>/asset.json" --make "<preset id>:Hero"
+```
+
+A `motion_lost` property on a fixed shape lists settings that opened, turned or bent something. Use the adjustable file if you need them.
+
+If an asset has `needs`, run `python3 asset_tool.py fits ../<asset> ../<other>...`. It exits with 1 if something is missing. Never swap in something else without saying so.
+
 ## Change an asset
 
-1. Change a shape in the base model's own repository. Change what goes where in the recipe. Never edit a generated file.
+1. Change a shape in the base model's Blender file. The scripts that make our base models are all in [asset-authoring](https://github.com/StoryUniverseStudio/asset-authoring), so their repositories have none. Change what goes where in the recipe. Never edit a generated file.
 2. Follow [RECIPES.md](RECIPES.md), then run `python3 recipe.py check <recipe>`.
 3. Build it, look at a render, and check the smallest and largest settings.
 4. Never break what uses it. Keep names, settings, starting values, slots and origins the same, and add new settings switched off.

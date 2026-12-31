@@ -24,6 +24,7 @@ This puts the repositories that Strongbox needs in folders beside it, at version
 | `fetch FOLDER --build` | Also downloads what it needs to be rebuilt from its scripts |
 | `tree FOLDER` | Shows what it needs, without downloading anything. Takes `--build` too |
 | `check FOLDER...` | Checks `asset.json` against the format, the git tags, the Blender files and the build scripts. Also looks for copies of parts that should be links |
+| `fits FOLDER FOLDER...` | Shows whether the others provide what the first one needs |
 | `describe FOLDER` | Shows what the Blender files offer, for the `interface` entry. With `--write`, puts it in `asset.json` |
 
 ## The file
@@ -65,6 +66,9 @@ This puts the repositories that Strongbox needs in folders beside it, at version
 | `blender` | No | `tested` is the version it was made and tested in |
 | `dependencies` | No | `open` and `build`, explained below |
 | `recipes` | No | The recipes an assembly is built from, explained below. New in 1.4.0 |
+| `presets` | No | Named settings worth keeping, such as common sizes, explained below. New in 1.7.0 |
+| `movement` | No | The settings that open, turn or bend something, explained below. New in 1.7.0 |
+| `provides`, `needs` | No | Specifications that it follows, or has to be used with, explained below. New in 1.7.0 |
 | `interface` | From 1.3.0 | What programs can use and change, explained below. New in 1.3.0 |
 | `release_files` | No | Files too big for git, explained below. New in 1.1.0 |
 | `sources` | No | Other people's work that is included, such as textures, with `title`, `url` and `license`, and optionally `author` and `download` |
@@ -153,6 +157,60 @@ This lets a program find out what it can use and change, without opening Blender
 - **`attachments`** are places where other things join on. The location is with every setting at its starting value. `moves_with` lists the settings that change it, and `of` says which offer it's on.
 - **Don't write it by hand,** apart from `attachments`. Run `describe --write`, which leaves those alone. `check` fails if the rest doesn't match the files.
 
+## Presets
+
+A part has one adjustable Blender file. Its common sizes are data, not more files:
+
+```json
+"presets": [
+  { "id": "belt-1000", "name": "Belt 1000", "offer": { "kind": "node_group", "name": "Leather strap" }, "settings": { "Length": 1.0, "Width": 0.034, "Holes": 6 } }
+]
+```
+
+Any of them can be made into a fixed shape, at the `Hero`, `Standard` or `Background` level of detail:
+
+```
+blender -b --factory-startup --python-exit-code 1 -P asset-format/compile.py -- leather-strap/asset.json --make "belt-1000:Hero"
+```
+
+- **`id`** never changes. `name` is for people, and can.
+- **`offer`** is one entry in `interface`. It takes the kind as well as the name, because an object and a node group can share a name.
+- **`settings`** that are left out keep their starting value.
+- **`materials`** is optional, such as `"Leather": "leather/Leather:Brown leather"`. Without it, the shape has plain placeholder materials.
+- **`open`** is for shapes that are meant to have open edges. Otherwise, gaps stop the build.
+
+## Movement
+
+```json
+"movement": [
+  { "offer": { "kind": "node_group", "name": "Mini blind" }, "setting": "Lowered", "kind": "shape" }
+]
+```
+
+This lists the settings that open, turn or bend something. `slide` and `turn` are one straight line or one axis. `shape` is anything else, such as a blind folding up or leather bending.
+
+**A fixed shape can't move any more.** So that nobody loses this without knowing, a preset made from the part has a `motion_lost` property with these settings. In an assembly, `check` makes sure that every control behind one of these settings is marked with [`motion` or `motion_lost`](RECIPES.md#what-controls-mean). The adjustable files keep all of it.
+
+## Provides and needs
+
+Some things only work together, such as a shirt and the body it was fitted to. This says so, without either one naming the other:
+
+```json
+"provides": [
+  { "specification": "github:someone/body/fit", "version": 1, "offer": { "kind": "object", "name": "Body" }, "settings": { "Fitting mesh": true }, "file": "specification/fit-1.json" }
+],
+"needs": [
+  { "specification": "github:someone/body/fit", "versions": [1], "offer": { "kind": "node_group", "name": "Shirt" } }
+]
+```
+
+- **A specification has a name and a whole-number version.** The name starts with the source that owns it. Other bodies can provide the same specification.
+- **A new version is only for a change that would stop something fitting.** The old one keeps its number and its file.
+- **`needs` lists every version that works.** Nothing is guessed from higher or lower numbers.
+- **`file`** is the specification itself. Only the repository that owns it gives one, and this format never reads what's inside.
+- **It isn't a dependency.** Nothing is downloaded because of it, and the compiler doesn't look at it. A program that puts assets together should show what's missing, and never swap in something else silently.
+- **No entry means unknown,** not that it fits.
+
 ## Big files
 
 GitHub refuses files over 100 MB in git, and git keeps every old version of the rest. Big files can go in the GitHub release instead, where each can be almost 2 GB. List them in `release_files`:
@@ -208,6 +266,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.7.0:** a part's common sizes can be data, in `presets`, and `compile.py` makes fixed shapes from them. `movement` lists what a part can open, turn or bend, and fixed shapes say what they lost. `provides` and `needs` say which assets work together, and `fits` compares them. Everything that worked before still builds the same
 - **1.6.2:** Blender files can have a comma in their name, as recipes already could, such as `Riding saddle, on a horse.blend`. Nothing else has changed
 - **1.6.1:** controls with choices are plain numbers in Blender again, with the names in the tooltip. Version 1.6.0 made them menus, and Blender then dropped the choices saved in files that link to the assembly. Each `motion` record also says which assembly its control belongs to. Big assemblies build faster
 - **1.6.0:** recipes say where their parts come from, with `uses`, so they can use private assets as well as GitHub ones. Controls can name their choices, be on or off, and have an `id`. Ready-made versions record how far each door and drawer can move. `describe --write` fills in the dependency lists, `check` fails if an update would break what uses an asset, and `catalogue` shows what uses what. Older recipes still work
