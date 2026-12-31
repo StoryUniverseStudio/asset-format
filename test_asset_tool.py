@@ -169,7 +169,7 @@ class Named(unittest.TestCase):
         of = {'kind': 'node_group', 'name': 'Box'}; settings = [{'name': 'Width', 'type': 'number', 'default': .5, 'min': 0, 'max': 2.5}, {'name': 'Pegs', 'type': 'integer', 'default': 1, 'min': 0, 'max': 4}, {'name': 'Lid', 'type': 'choice', 'default': 'Flat', 'choices': ['Flat', 'Domed']}, {'name': 'Open', 'type': 'number', 'default': 0, 'min': 0, 'max': 1}, {'name': 'Fit', 'type': 'boolean', 'default': False}, {'name': 'On', 'type': 'object'}]
         self.d = {**copy.deepcopy(GOOD), '$schema': 'https://raw.githubusercontent.com/StoryUniverseStudio/asset-format/v1.7.0/asset.schema.json',
                   'interface': {'offers': [{'name': 'Box', 'kind': 'object', 'file': 'Box.blend'}, {'name': 'Box', 'kind': 'node_group', 'file': 'Box.blend', 'settings': settings, 'slots': ['Wood']}]},
-                  'presets': [{'id': 'wide-box', 'name': 'Wide box', 'offer': of, 'settings': {'Width': 2, 'Lid': 'Domed'}, 'materials': {'Wood': 'wood/Wood:Old wood'}}], 'movement': [{'offer': of, 'setting': 'Open', 'kind': 'turn'}],
+                  'presets': [{'id': 'wide-box', 'name': 'Wide box', 'offer': of, 'settings': {'Width': 2, 'Lid': 'Domed', 'On': {'object': 'Shelf'}}, 'materials': {'Wood': 'wood/Wood:Old wood'}}], 'movement': [{'offer': of, 'setting': 'Open', 'kind': 'turn'}],
                   'provides': [{'specification': 'github:someone/box/peg-fit', 'version': 1, 'offer': of, 'settings': {'Fit': True}, 'file': 'spec.json'}], 'needs': [{'specification': 'studio:shelf/rail', 'versions': [1, 3], 'offer': of}]}
     def test_good(self): self.assertEqual(T.problems(self.d), []); self.assertEqual(T.named_faults(self.r, self.d), [])
     def test_shape(self):
@@ -178,7 +178,7 @@ class Named(unittest.TestCase):
             d = copy.deepcopy(self.d); d[k][0].update(change); self.assertTrue(T.problems(d), (k, change))
     def test_faults(self):
         gone = {'kind': 'collection', 'name': 'Box'}
-        for k, change, words in (('presets', {'settings': {'Height': 1}}, 'does not have'), ('presets', {'settings': {'Width': 9}}, 'cannot be 9'), ('presets', {'settings': {'Width': True}}, 'a number'), ('presets', {'settings': {'Pegs': 1.5}}, 'whole number'), ('presets', {'settings': {'Lid': 'Round'}}, "'Round'"), ('presets', {'settings': {'Fit': 1}}, 'true or false'), ('presets', {'settings': {'On': 'x'}}, 'from data'),
+        for k, change, words in (('presets', {'settings': {'Height': 1}}, 'does not have'), ('presets', {'settings': {'Width': 9}}, 'cannot be 9'), ('presets', {'settings': {'Width': True}}, 'a number'), ('presets', {'settings': {'Pegs': 1.5}}, 'whole number'), ('presets', {'settings': {'Lid': 'Round'}}, "'Round'"), ('presets', {'settings': {'Fit': 1}}, 'true or false'), ('presets', {'settings': {'On': 'x'}}, 'name an object'),
                                  ('presets', {'settings': {'Detail': 'Hero'}}, 'level'), ('presets', {'offer': gone}, 'node group or an object'), ('presets', {'materials': {'Iron': 'wood/Wood:Old wood'}}, 'slots'), ('presets', {'materials': {'Wood': 'oak/Oak:Oak'}}, 'dependencies.open'), ('movement', {'setting': 'Shut'}, 'does not have'),
                                  ('provides', {'offer': gone}, 'not in interface'), ('provides', {'file': 'lost.json'}, 'no lost.json'), ('provides', {'specification': 'github:other/box/peg-fit'}, 'only the repository'), ('provides', {'settings': {'Fat': True}}, 'does not have'), ('needs', {'offer': gone}, 'not in interface')):
             d = copy.deepcopy(self.d); d[k][0].update(change); got = T.named_faults(self.r, d); self.assertTrue(any(words in g for g in got), (k, change, got))
@@ -186,6 +186,9 @@ class Named(unittest.TestCase):
         d = copy.deepcopy(self.d); del d['provides'][0]['file']; self.assertTrue(any('should say where' in g for g in T.named_faults(self.r, d)))
         d = copy.deepcopy(self.d); d['interface']['offers'].append(d['interface']['offers'][1]); self.assertTrue(any('more than once' in g for g in T.named_faults(self.r, d)))
         d = copy.deepcopy(self.d); d['$schema'] = d['$schema'].replace('1.7', '1.6'); self.assertTrue(any('v1.7.0' in g for g in T.named_faults(self.r, d)))
+    def test_object_settings(self):
+        d = copy.deepcopy(self.d); d['presets'][0].update(offer={'kind': 'object', 'name': 'Box'}, settings={'Width': 2}); del d['presets'][0]['materials']; self.assertEqual(T.named_faults(self.r, d), [])
+        d['presets'][0]['settings'] = {'Height': 2}; self.assertTrue(any('does not have' in g for g in T.named_faults(self.r, d)))
     def test_lost(self):
         new = copy.deepcopy(self.d); new['presets'][0]['name'] = 'Broad box'; self.assertEqual(T.lost_names(self.d, new), [])
         new['presets'][0]['id'] = 'broad'; new['provides'][0]['version'] = 2; got = T.lost_names(self.d, new); self.assertEqual(len(got), 2); self.assertIn('wide-box', got[0]); self.assertIn('peg-fit 1', got[1])

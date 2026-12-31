@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.7.0'   # the same as the asset-format release it comes in
+VERSION = '1.7.1'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -348,7 +348,7 @@ def preset(q, data, folder, library, out, level):
                 [put(k, getattr(m[0].properties.inputs, t.identifier).value) for k, t in ids.items() if t.socket_type == 'NodeSocketMaterial']; break
     for k, v in {**q['settings'], **({'Detail': level} if 'Detail' in ids else {})}.items():
         if k not in ids: stop(f'{name} sets {k}, which {title} does not have')
-        put(k, v)
+        put(k, a.load(where, 'objects', v['object']) if isinstance(v, dict) else v)
     for k, m in q.get('materials', {}).items():
         if k not in ids: stop(f'{name} has a material for {k}, which {title} does not have')
         w, _, n = m.partition(':'); put(k, a.load(os.path.relpath(str(recipes.material_file(library, w, level)), library)[:-6], 'materials', n))
@@ -357,8 +357,12 @@ def preset(q, data, folder, library, out, level):
         me = a.shape(o); me['open'] = int(q.get('open', False)); a.check(name, me); del me['open']
         old = o.data; o.modifiers.clear(); o.data = me; me.name = name
         if not old.library and not old.users: bpy.data.meshes.remove(old)
-        for i, m in enumerate(me.materials):   # plain placeholders come along. Real materials stay linked
-            if m.library and os.path.realpath(bpy.path.abspath(m.library.filepath)) == os.path.realpath(own): me.materials[i] = next((x for x in bpy.data.materials if not x.library and x.name == m.name), None) or m.copy()
+        for i, m in enumerate(me.materials):   # plain placeholders come along. Real materials stay linked, with the size of pictures that this level uses
+            if not m.library: continue
+            at = os.path.realpath(bpy.path.abspath(m.library.filepath))
+            if at == os.path.realpath(own) and not m.asset_data: me.materials[i] = next((x for x in bpy.data.materials if not x.library and x.name == m.name), None) or m.copy(); continue
+            full = os.path.relpath(at, os.path.realpath(library))[:-6]; small = recipes.material_file(library, full, level)
+            if os.path.realpath(small) != at: me.materials[i] = a.load(os.path.relpath(str(small), library)[:-6], 'materials', m.name)
         me.uv_layers.active = me.uv_layers.get('UVMap') or me.uv_layers.active
     o['preset'] = f'{repo}/{q["id"]}'; lost = {m['setting']: {'kind': m['kind'], 'of': title} for m in data.get('movement', []) if m['offer'] == q['offer']}
     if lost and not len(o.modifiers): o['motion_lost'] = lost

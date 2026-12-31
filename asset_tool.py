@@ -341,12 +341,13 @@ def lost_names(old, new):
 def value_fault(s, v):
     """What's wrong with a value for a setting, or None."""
     k = s['type']; number = isinstance(v, (int, float)) and not isinstance(v, bool)
-    if k in ('object', 'other'): return 'cannot be set from data'
+    if k == 'object': return None if isinstance(v, dict) and list(v) == ['object'] and isinstance(v['object'], str) else 'should name an object in the same file, such as {"object": "Name"}'
+    if k == 'other': return 'cannot be set from data'
     if k == 'choice' or k == 'text': return None if isinstance(v, str) and v in s.get('choices', [v]) else f'cannot be {v!r}'
     if k == 'boolean': return None if isinstance(v, bool) else 'should be true or false'
     if k == 'vector': return None if isinstance(v, list) and len(v) in (2, 3, 4) and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v) else 'should be a list of numbers'
     if not number or k == 'integer' and not isinstance(v, int): return 'should be a whole number' if k == 'integer' else 'should be a number'
-    return f'cannot be {v}' if v < s.get('min', v) - 1e-6 or v > s.get('max', v) + 1e-6 else None
+    return f'cannot be {v}' if v < s.get('min', v) - 1e-5 or v > s.get('max', v) + 1e-5 else None
 
 def named_faults(r, data):
     """What's wrong with presets, movement, provides and needs. Each has to point to exactly one thing the asset offers, and to settings it has."""
@@ -357,7 +358,7 @@ def named_faults(r, data):
         if len(got) != 1: out.append(f'{at} is for the {e["offer"]["kind"]} {e["offer"]["name"]}, which {"is offered more than once" if got else "is not in interface offers"}')
         return got[0] if len(got) == 1 else None
     def settings(at, o, values):
-        have = {s['name']: s for s in o.get('settings', [])}
+        have = {s['name']: s for q in ([o] if 'settings' in o or o['kind'] != 'object' else [q for q in offers if q['kind'] == 'node_group' and q['file'] == o['file']]) for s in q.get('settings', [])}   # an object has the settings of the node group it's made with
         for k, v in values.items():
             if k not in have: out.append(f'{at} sets {k}, which {o["name"]} does not have')
             elif value_fault(have[k], v): out.append(f'{at}: {k} {value_fault(have[k], v)}')

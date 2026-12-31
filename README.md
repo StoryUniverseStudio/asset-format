@@ -175,7 +175,7 @@ blender -b --factory-startup --python-exit-code 1 -P asset-format/compile.py -- 
 
 - **`id`** never changes. `name` is for people, and can.
 - **`offer`** is one entry in `interface`. It takes the kind as well as the name, because an object and a node group can share a name.
-- **`settings`** that are left out keep their starting value.
+- **`settings`** that are left out keep their starting value. A setting that takes an object names one in the same Blender file, as `{"object": "Drawer knob"}`.
 - **`materials`** is optional, such as `"Leather": "leather/Leather:Brown leather"`. Without it, the shape has plain placeholder materials.
 - **`open`** is for shapes that are meant to have open edges. Otherwise, gaps stop the build.
 
@@ -266,6 +266,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.7.1:** a preset can name an object in the part's own file, such as an outline. Fixed shapes use the smaller pictures for Standard and Background, as assemblies already did
 - **1.7.0:** a part's common sizes can be data, in `presets`, and `compile.py` makes fixed shapes from them. `movement` lists what a part can open, turn or bend, and fixed shapes say what they lost. `provides` and `needs` say which assets work together, and `fits` compares them. Everything that worked before still builds the same
 - **1.6.2:** Blender files can have a comma in their name, as recipes already could, such as `Riding saddle, on a horse.blend`. Nothing else has changed
 - **1.6.1:** controls with choices are plain numbers in Blender again, with the names in the tooltip. Version 1.6.0 made them menus, and Blender then dropped the choices saved in files that link to the assembly. Each `motion` record also says which assembly its control belongs to. Big assemblies build faster
