@@ -155,7 +155,7 @@ Parts list their moving settings under `movement` in their `asset.json`. For an 
 | `cutter` | True if it only cuts other pieces and is never seen |
 | `splits` | For ready-made versions of something that opens: which `setting` moves, the place it moves `on`, and the second half's `name` |
 
-A setting can be a number, a menu word, a formula, or something in the recipe: `{"piece": name}`, `{"collection": name}`, `{"curve": name}`, `{"material": name}` or `{"assembly": "itself"}`. A material can depend on a control: `{"choose": "=T", "from": ["Oak", "Maple"]}`, where 0 picks the first.
+A setting can be a number, a menu word, a formula, a direction such as `[0, "=sin(A)", 1]`, or something in the recipe: `{"piece": name}`, `{"collection": name}`, `{"curve": name}`, `{"material": name}` or `{"assembly": "itself"}`. A material can depend on a control: `{"choose": "=T", "from": ["Oak", "Maple"]}`, where 0 picks the first.
 
 **A formula can pick from a menu,** but it has to give Blender's own number for the word, and those usually start at 2. Detail is often 2 for Hero, 3 for Standard and 4 for Background. The compiler stops if any setting could give a number the menu doesn't have, and lists the ones it does. If the choice never changes, write the word instead.
 

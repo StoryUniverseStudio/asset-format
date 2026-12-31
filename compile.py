@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.7.3'   # the same as the asset-format release it comes in
+VERSION = '1.7.4'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -70,7 +70,7 @@ class Assembly:
             if x not in words: stop(f'{where} is "{v}", which can give {x:g}. This menu only has ' + ', '.join(f'{k} {w}' for k, w in words.items()))
         return words[self.number(v)]
 
-    def number(self, v): return work_out(v[1:], self.known) if is_formula(v) else v
+    def number(self, v): return work_out(v[1:], self.known) if is_formula(v) else [self.number(x) for x in v] if isinstance(v, list) else v
 
     def drive(self, owner, path, index, formula):
         d = (owner.driver_add(path, index) if index >= 0 else owner.driver_add(path)).driver; d.type = 'SCRIPTED'
@@ -152,6 +152,7 @@ class Assembly:
             s = ids[n]; q = getattr(md.properties.inputs, s.identifier)
             if isinstance(v, bpy.types.ID): q.value = v
             elif isinstance(v, dict): q.value = self.thing(v)
+            elif isinstance(v, list): q.value = self.number(v); [self.drive(o, f'modifiers["{md.name}"].properties.inputs.{s.identifier}.value', i, x[1:]) for i, x in enumerate(v) if self.live and is_formula(x)]
             elif is_formula(v):
                 x = self.number(v)
                 if s.socket_type == 'NodeSocketMenu': q.value = self.menu(q, v, f'{o.name}, {g.name}: {n}')

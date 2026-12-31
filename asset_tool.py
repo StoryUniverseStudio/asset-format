@@ -402,7 +402,7 @@ def silent(d, moving):
     """Controls that move something inside a part, but don't say so. A ready-made version would lose that without anyone knowing. `d` is an expanded recipe, and `moving` gives a repository's moving settings."""
     import recipe
     behind, plain, marked, out = {}, {c['as']: c['name'] for c in d.get('controls', [])}, {c['as'] for c in d.get('controls', []) if c.get('motion') or c.get('motion_lost')}, []
-    source = lambda v: set().union(*(behind.get(x, {x}) for x in recipe.names_in(v[1:]))) if recipe.is_formula(v) else set()   # the controls behind a formula
+    source = lambda v: set().union(*(behind.get(x, {x}) for x in recipe.names_in(v[1:]))) if recipe.is_formula(v) else set().union(*map(source, v)) if isinstance(v, list) else set()   # the controls behind a formula
     for n, v in d.get('worked_out', {}).items(): behind[n] = source(v)
     for p in d.get('pieces', []):
         for q in [p, *p.get('then', [])]:

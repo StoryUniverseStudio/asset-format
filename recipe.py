@@ -165,6 +165,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
         try: used.update(names_in(v[1:])); work_out(v[1:], known)
         except SyntaxError: bad(f'{at}: "{v}" is not a formula'); return
         except Wrong as e: bad(f'{at}: {e}'); return
+        for n in sorted(names_in(v[1:]) - set(known)): bad(f'{at}: "{v[1:]}" uses {n}, which formulas do not know')   # also in a branch that isn't picked at the moment
         if len(v) > 256: bad(f'{at}: the formula is longer than the 255 characters Blender allows. Move some of it to worked_out')
         for ends, word in ((low, 'smallest'), (high, 'largest')):
             try: work_out(v[1:], ends)
@@ -174,6 +175,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
         for ends in (known, low, high):
             try: ends[k] = work_out(v[1:], ends) if is_formula(v) else v
             except Wrong: ends[k] = 0
+    [bad(f'{c["name"]} has a unit, but its numbers are all whole, so Blender would only step from one whole number to the next. Write its default as {c["default"]}.0') for c in controls if c.get('unit') and all(isinstance(c[k], int) for k in ('default', 'min', 'max'))]
     [bad(f'{c["name"]} has both motion and motion_lost. It can only be one') for c in controls if c.get('motion') and c.get('motion_lost')]
     places, pieces, cols = ({p['name']: p for p in r.get(k, [])} for k in ('places', 'pieces', 'collections')); curves = r.get('curves', {})
     parts, mats = r.get('parts', {}), r.get('materials', {}); seen_parts, seen_mats = set(), set()
@@ -196,7 +198,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
                 (kind, n), = v.items()
                 if kind == 'material': material(n, at)
                 elif kind != 'assembly' and n not in {'piece': pieces, 'collection': cols, 'curve': curves}[kind]: bad(f'{at}, {k}: there is no {kind} called {n}')
-            else: value(v, f'{at}, {k}')
+            else: [value(x, f'{at}, {k}') for x in (v if isinstance(v, list) else [v])]
     def spot(p):
         at = p['name']; [value(v, f'{at}, {k}') for k in ('at', 'turn', 'scale') for v in p.get(k, [])]; value(p.get('show'), f'{at}, show')
         if 'turn' in p and ('x' in p or 'y' in p): bad(f'{at} has both turn and x or y')

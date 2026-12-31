@@ -28,9 +28,9 @@ class Recipes(unittest.TestCase):
     def test_faults(self):
         P = lambda r: r['pieces'][0]
         for change, words in ((lambda r: r.update(hello=1), 'unknown entry'), (lambda r: r.update(name='../x'), 'file name'), (lambda r: r['parts'].update(Board='../x/Board'), 'outside'), (lambda r: P(r).update(part='Bord'), 'not in parts'), (lambda r: P(r).update(on='lib'), 'no place'),
-                              (lambda r: P(r)['settings'].update(Length='=Z'), 'do not know'), (lambda r: P(r)['settings'].update(Length='=1/(W-0.4)'), 'smallest'), (lambda r: P(r)['materials'].update(Wood='Ash'), 'not in materials'), (lambda r: r['materials'].update(Ash='ash/Ash'), 'never used'),
+                              (lambda r: P(r)['settings'].update(Length='=Z'), 'do not know'), (lambda r: P(r)['settings'].update(Length='=1 if W<9 else Z'), 'do not know'), (lambda r: P(r)['settings'].update(Across=[0, '=Z', 1]), 'do not know'), (lambda r: P(r)['settings'].update(Length='=1/(W-0.4)'), 'smallest'), (lambda r: P(r)['materials'].update(Wood='Ash'), 'not in materials'), (lambda r: r['materials'].update(Ash='ash/Ash'), 'never used'),
                               (lambda r: r['controls'].append(dict(r['controls'][0], name='B', **{'as': 'B'})), 'does nothing'), (lambda r: r['ready_made'].append({'name': 'x', 'settings': {'Width': 9}}), 'limits'), (lambda r: P(r).update(turn=[0, 0, 0], x=[1, 0, 0]), 'both'),
-                              (lambda r: r['controls'][0].update({'as': 'max'}), 'cannot be used'), (lambda r: P(r)['settings'].update(Length='=W+' + '+'.join(['1'] * 200)), '255'), (lambda r: P(r).update(then=[{'cut': 'top'}]), 'cutter')): self.bad(change, words)
+                              (lambda r: r['controls'][0].update({'as': 'max'}), 'cannot be used'), (lambda r: r['controls'][0].update(default=1, min=1, max=2), 'all whole'), (lambda r: P(r)['settings'].update(Length='=W+' + '+'.join(['1'] * 200)), '255'), (lambda r: P(r).update(then=[{'cut': 'top'}]), 'cutter')): self.bad(change, words)
     def test_only_the_chosen_materials(self):
         with tempfile.TemporaryDirectory() as d:
             for f in ('board/Board.blend', 'oak/Oak - 4K.blend'): (Path(d) / f).parent.mkdir(exist_ok=True); (Path(d) / f).touch()
