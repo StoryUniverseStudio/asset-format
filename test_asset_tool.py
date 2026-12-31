@@ -197,6 +197,7 @@ class Named(unittest.TestCase):
              'pieces': [{'name': 'wall', 'part': 'Wall', 'settings': {'Lowered': '=B'}}, {'name': 'blind', 'part': 'Blind', 'settings': {'Lowered': '=low', 'Width': '=W'}}]}
         got = T.silent(d, moving); self.assertEqual(len(got), 1); self.assertIn('Blind down moves Lowered on blind', got[0])
         for k in ('motion', 'motion_lost'): self.assertEqual(T.silent({**d, 'controls': [{**d['controls'][0], k: True}, d['controls'][1]]}, moving), [])
+        d['worked_out']['low'] = '=half+W/9'; d['controls'][0]['motion'] = True; self.assertEqual(T.silent(d, moving), [])   # the width only limits it
     def test_fits(self):
         rail = lambda v: {'name': 'rail', 'provides': [{'specification': 'studio:shelf/rail', 'version': v, 'offer': {'kind': 'object', 'name': 'Rail'}, 'settings': {'Long': True}}]}
         self.assertEqual(T.fits({}, []), []); got = T.fits(self.d, [rail(3)])[0]; self.assertEqual((got['state'], got['by'][0]['settings']), ('met', {'Long': True}))

@@ -266,6 +266,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.7.2:** `check` no longer asks for `motion` on a control that only limits how far something else moves, and `splits` keeps each moving piece whole
 - **1.7.1:** a preset can name an object in the part's own file, such as an outline. Fixed shapes use the smaller pictures for Standard and Background, as assemblies already did
 - **1.7.0:** a part's common sizes can be data, in `presets`, and `compile.py` makes fixed shapes from them. `movement` lists what a part can open, turn or bend, and fixed shapes say what they lost. `provides` and `needs` say which assets work together, and `fits` compares them. Everything that worked before still builds the same
 - **1.6.2:** Blender files can have a comma in their name, as recipes already could, such as `Riding saddle, on a horse.blend`. Nothing else has changed

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.7.1'   # the same as the asset-format release it comes in
+VERSION = '1.7.2'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -328,7 +328,12 @@ class Assembly:
 
     def split(self, o, me, how):   # leaves the points that stay still, and returns the ones that move with a setting
         md = o.modifiers[0]; s = next(s for s in md.node_group.interface.items_tree if s.item_type == 'SOCKET' and s.name == how['setting']); q = getattr(md.properties.inputs, s.identifier); was = q.value; q.value = was + .5 if was + .5 <= s.max_value else was - .5; o.update_tag(); bpy.context.view_layer.update(); moved = self.shape(o); q.value = was; o.update_tag(); bpy.context.view_layer.update()
-        goes = [(a.co - b.co).length > 1e-6 for a, b in zip(me.vertices, moved.vertices)]; bpy.data.meshes.remove(moved); other = me.copy()
+        top = list(range(len(me.vertices)))   # a point on the axis stays still while the rest of its piece turns, so go by whole connected pieces
+        def head(i):
+            while top[i] != i: top[i] = top[top[i]]; i = top[i]
+            return i
+        for e in me.edges: top[head(e.vertices[0])] = head(e.vertices[1])
+        going = {head(i) for i, (a, b) in enumerate(zip(me.vertices, moved.vertices)) if (a.co - b.co).length > 1e-6}; goes = [head(i) in going for i in range(len(top))]; bpy.data.meshes.remove(moved); other = me.copy()
         for m, keep in ((me, False), (other, True)): bm = bmesh.new(); bm.from_mesh(m); bm.verts.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[v for v, g in zip(bm.verts, goes) if g != keep], context='VERTS'); bm.to_mesh(m); bm.free()
         return other
 

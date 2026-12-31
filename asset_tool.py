@@ -401,14 +401,15 @@ def before(r, version):
 def silent(d, moving):
     """Controls that move something inside a part, but don't say so. A ready-made version would lose that without anyone knowing. `d` is an expanded recipe, and `moving` gives a repository's moving settings."""
     import recipe
-    behind, plain, out = {}, {c['as']: c['name'] for c in d.get('controls', []) if not c.get('motion') and not c.get('motion_lost')}, []
+    behind, plain, marked, out = {}, {c['as']: c['name'] for c in d.get('controls', [])}, {c['as'] for c in d.get('controls', []) if c.get('motion') or c.get('motion_lost')}, []
     source = lambda v: set().union(*(behind.get(x, {x}) for x in recipe.names_in(v[1:]))) if recipe.is_formula(v) else set()   # the controls behind a formula
     for n, v in d.get('worked_out', {}).items(): behind[n] = source(v)
     for p in d.get('pieces', []):
         for q in [p, *p.get('then', [])]:
             where = d.get('parts', {}).get(q.get('part'))
             for s in sorted(moving(where.split('/')[0]) & set(q.get('settings', {}))) if where else ():
-                out += [f'{plain[c]} moves {s} on {p["name"]}. Mark it with motion, or with motion_lost if ready-made versions cannot keep it' for c in sorted(source(q['settings'][s]) & set(plain))]
+                by = source(q['settings'][s])   # once one of them says so, the rest only limit how far it goes
+                out += [f'{plain[c]} moves {s} on {p["name"]}. Mark it with motion, or with motion_lost if ready-made versions cannot keep it' for c in sorted(by & set(plain)) if not by & marked]
     return out
 
 def recipe_faults(r, data):
