@@ -77,7 +77,11 @@
                 }
               },
               "slots": { "$ref": "#/$defs/names", "description": "The materials it takes." },
-              "attributes": { "$ref": "#/$defs/names", "description": "For a shape, what it writes on its surface for materials to use. For a material, what it reads." }
+              "attributes": { "$ref": "#/$defs/names", "description": "For a shape, what it writes on its surface for materials to use. For a material, what it reads." },
+              "rigs": { "type": "array", "minItems": 1, "description": "An assembly's skeletons, from its recipe. New in 1.8.0.", "items": { "type": "object", "required": ["name", "poses", "limits"], "additionalProperties": false, "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "poses": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "The poses that come with it." },
+                "limits": { "type": "boolean", "description": "Whether its joints stop where they should." } } } }
             }
           }
         },

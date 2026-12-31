@@ -153,9 +153,10 @@ Parts list their moving settings under `movement` in their `asset.json`. For an 
 | `open` | True if the shape is meant to have open edges. Otherwise gaps stop the build |
 | `show` | A formula. 0 hides it |
 | `cutter` | True if it only cuts other pieces and is never seen |
+| `helper` | True if it only works something out for other pieces and is never seen |
 | `splits` | For ready-made versions of something that opens: which `setting` moves, the place it moves `on`, and the second half's `name` |
 
-A setting can be a number, a menu word, a formula, a direction such as `[0, "=sin(A)", 1]`, or something in the recipe: `{"piece": name}`, `{"collection": name}`, `{"curve": name}`, `{"material": name}` or `{"assembly": "itself"}`. A material can depend on a control: `{"choose": "=T", "from": ["Oak", "Maple"]}`, where 0 picks the first.
+A setting can be a number, a menu word, a formula, a direction such as `[0, "=sin(A)", 1]`, or something in the recipe: `{"piece": name}`, `{"collection": name}`, `{"curve": name}`, `{"rig": name}`, `{"material": name}` or `{"assembly": "itself"}`. A material can depend on a control: `{"choose": "=T", "from": ["Oak", "Maple"]}`, where 0 picks the first.
 
 **A formula can pick from a menu,** but it has to give Blender's own number for the word, and those usually start at 2. Detail is often 2 for Hero, 3 for Standard and 4 for Background. The compiler stops if any setting could give a number the menu doesn't have, and lists the ones it does. If the choice never changes, write the word instead.
 
@@ -177,6 +178,44 @@ A piece with `"start": "hair"` begins as an empty hair object, and its part grow
 
 Ready-made versions keep real strands. They are never turned into tubes.
 
+### Rigs
+
+New in 1.8.0. A rig is a skeleton for something that bends anywhere, such as a person or an animal. Lids, doors and drawers don't need one: use `places`.
+
+```json
+"rigs": [{
+  "name": "rig", "from": "some-animal/Skeleton", "object": "Skeleton",
+  "joints": {"piece": "joints"},
+  "turns_with": [{"bone": "forearm twist.{s}", "of": "hand.{s}", "axes": "y", "share": 0.5, "repeat": {"each": ["s"], "rows": [["L"], ["R"]]}}],
+  "angles": {"toes": {"bone": "toes.L", "axis": "x"}},
+  "limits": [{"bone": "shin.L", "x": [0, "=134+6*S"]}, {"bone": "big toe 1.L", "x": ["=min(0,-75-toes)", "=max(0,45-toes)"]}],
+  "limits_on": "=joint_limits",
+  "poses": {"Sitting": {"thigh.L": [-90, 0, 0], "shin.L": [90, 0, 0]}}
+}]
+```
+
+| Entry | What it holds |
+|---|---|
+| `name` | Unique, like a piece's name. A setting takes the rig as `{"rig": name}` |
+| `from`, `object` | The armature in a part's file. Its bones are linked, never copied. How they're turned belongs to this assembly |
+| `at`, `x`, `y`, `turn`, `on` | Where it stands, as for a piece |
+| `joints` | A piece with one point for each bone, in the order of the bones. Its `shift` value on each point says how far that joint has moved, along the bone's own axes. This lets a posed figure change its height or age. `value` gives another name for `shift` |
+| `turns_with` | Bones that turn with another one. `axes` picks which of x, y and z, and `share` is how much of the turn |
+| `limits` | The least and the most a bone turns round its own axes, in degrees. Axes that aren't listed turn freely. 0 has to be allowed, wherever the controls are, or the figure would be bent at rest |
+| `angles` | Short names for how far a bone is turned now, in degrees. Only formulas in `limits` can use them |
+| `limits_on` | 0 turns the limits off. Tie it to a control |
+| `poses` | Named poses: each bone and its angles round x, y and z, in degrees |
+
+All angles are in the order YXZ, so a pose, a limit and a name in `angles` mean the same thing. Blender's bones are set to it too.
+
+The skeleton only supplies angles. **The bending is done by a part,** added as the last step in `then`, so it works on skin, eyes and hair alike and stays adjustable. Pieces that only work something out, such as the joints or the unbent body, have `"helper": true`. They're never seen, aren't checked for gaps, and are left out of ready-made versions. Don't hide them with `show`.
+
+Fit things to the unbent body, not the bent one, and bend each of them once. Teeth fitted to a body that is already bent would be moved twice.
+
+**Using poses:** in the adjustable file, each pose is in the Asset Browser. A ready-made version or an assembly inside this one names the poses it takes, for each rig: `"pose": {"rig": ["Sitting", "Left fist"]}`. Later ones are added on top, and replace the angles of the bones they share. Poses can be changed by hand afterwards. A control can't pick a pose yet.
+
+Ready-made versions are already posed. They have no skeleton, and `motion_lost` names the rig.
+
 ### An assembly inside an assembly
 
 ```json
@@ -187,7 +226,7 @@ It's linked, and all of its controls can still be reached. `settings`, `show`, `
 
 ### Repeats
 
-`repeat` makes several entries from one. It works in `pieces`, `places` and `assemblies`.
+`repeat` makes several entries from one. It works in `pieces`, `places` and `assemblies`, and in a rig's `turns_with` and `limits`.
 
 - `{"count": 12}` makes 12. `{n}` is 1, 2, 3 and so on.
 - `{"each": ["x", "seed"], "rows": [[0.1, 4], [0.35, 9]]}` makes one for each row, for things that are placed one by one. `{n}` works here too.

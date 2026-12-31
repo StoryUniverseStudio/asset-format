@@ -420,6 +420,7 @@ def recipe_faults(r, data):
     for f in data.get('recipes', []):
         try: d = recipe.read(r / f)
         except (recipe.Wrong, OSError, ValueError) as e: out.append(f'{f}: {e}'); continue
+        if d.get('rigs') and '$schema' in data and not since(data, 1, 8): out.append(f'{f} has rigs, so $schema should point to v1.8.0 or later')
         wrong = recipe.faults(d, r.parent, r); out += [f'{f}: {w}' for w in wrong[:10]]
         if wrong: continue
         d = recipe.expand(d); uses |= recipe.folders(d) - {r.name}
@@ -456,6 +457,7 @@ def name_choices(r, data, interface):
         except (recipe.Wrong, OSError): continue   # check says what's wrong with it
         named = {c['name']: ['Off', 'On'] if c.get('on_off') else [q['name'] for q in c['choices']] for c in d.get('controls', []) if c.get('on_off') or 'choices' in c}
         for o in (interface or {}).get('offers', []):
+            if o['name'] == d.get('name') and o['kind'] == 'collection' and d.get('rigs'): o['rigs'] = [{'name': g['name'], 'poses': list(g.get('poses', {})), 'limits': bool(g.get('limits'))} for g in d['rigs']]
             if o['name'] == d.get('name') and o['kind'] == 'collection': o['settings'] = [{**{k: v for k, v in s.items() if k != 'description'}, 'choices': named[s['name']], **({'description': s['description']} if 'description' in s else {})} if s['name'] in named else s for s in o.get('settings', [])]
 
 def reachable(folder, data, build=False):

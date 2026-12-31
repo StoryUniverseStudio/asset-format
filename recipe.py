@@ -69,6 +69,8 @@ def expand(recipe):
             else: out.append(e)
             if len(out) > MOST: raise Wrong(f'more than {MOST} {part}')
         r[part] = out
+    if 'rigs' in r:   # its lists can have repeats of their own, such as one for each side
+        r['rigs'] = [{**g, **{k: [x for e in g[k] for x in ([fill({a: b for a, b in e.items() if a != 'repeat'}, known) for known in rows(e['repeat'], f'{g["name"]}, {k}')] if 'repeat' in e else [e])] for k in ('turns_with', 'limits') if k in g}} for g in r['rigs']]
     if 'worked_out' in r:
         done = {}
         for k, v in r['worked_out'].items():
@@ -100,7 +102,7 @@ def source(ref):
 
 def folders(r):
     """Every folder a written-out recipe takes something from."""
-    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *r.get('materials', {}).values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c)]}
+    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *r.get('materials', {}).values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *r.get('rigs', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c)]}
 
 def source_faults(r, own=None):
     """What's wrong with `uses`. `own` is the folder the recipe is in, which never has to be listed."""
@@ -132,6 +134,10 @@ def faults(recipe, library=None, beside=None, chosen=None):
     if not isinstance(recipe, dict): return ['a recipe should be an object']
     for e in [e for k in ('places', 'assemblies', 'pieces') if isinstance(recipe.get(k), list) for e in recipe[k]] + list(recipe['worked_out'].values() if isinstance(recipe.get('worked_out'), dict) else []):
         if isinstance(e, dict) and 'repeat' in e: out += problems(e['repeat'], schema['$defs']['repeat'], f'{e.get("name", "worked_out")}: repeat', schema['$defs'])
+    for g in recipe['rigs'] if isinstance(recipe.get('rigs'), list) else []:
+        for k in ('turns_with', 'limits'):
+            for e in g.get(k, []) if isinstance(g, dict) and isinstance(g.get(k, []), list) else []:
+                if isinstance(e, dict) and 'repeat' in e: out += problems(e['repeat'], schema['$defs']['repeat'], f'{g.get("name", "a rig")}, {k}: repeat', schema['$defs'])
     if out: return out
     try: r = expand(recipe)
     except Wrong as e: return [str(e)]
@@ -143,7 +149,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
     bad = out.append; controls = r.get('controls', []); known = {}; low = {}; high = {}
     for n in [r['name'], *(q['name'] for q in r.get('ready_made', []))]:
         if n.startswith('.') or re.search(r'[/\\:*?"<>|\x00-\x1f]', n): bad(f'{n!r} cannot be used as a file name')
-    for what, names in (('control', [c['name'] for c in controls]), ('id', [c['id'] for c in controls if 'id' in c]), ('short name', [c['as'] for c in controls] + list(r.get('read', {})) + list(r.get('worked_out', {}))), ('place', [p['name'] for p in r.get('places', [])]), ('piece or assembly', [p['name'] for p in r.get('pieces', []) + r.get('assemblies', [])]), ('collection', [c['name'] for c in r.get('collections', [])]), ('ready-made version', [q['name'] for q in r.get('ready_made', [])])):
+    for what, names in (('control', [c['name'] for c in controls]), ('id', [c['id'] for c in controls if 'id' in c]), ('short name', [c['as'] for c in controls] + list(r.get('read', {})) + list(r.get('worked_out', {}))), ('place', [p['name'] for p in r.get('places', [])]), ('piece, rig or assembly', [p['name'] for p in r.get('pieces', []) + r.get('rigs', []) + r.get('assemblies', [])]), ('collection', [c['name'] for c in r.get('collections', [])]), ('ready-made version', [q['name'] for q in r.get('ready_made', [])])):
         for n in sorted(n for n, c in Counter(names).items() if c > 1): bad(f'two things use the {what} {n}')
     for c in controls:
         if not c['min'] <= c['default'] <= c['max']: bad(f'{c["name"]} starts outside its limits')
@@ -177,7 +183,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
             except Wrong: ends[k] = 0
     [bad(f'{c["name"]} has a unit, but its numbers are all whole, so Blender would only step from one whole number to the next. Write its default as {c["default"]}.0') for c in controls if c.get('unit') and all(isinstance(c[k], int) for k in ('default', 'min', 'max'))]
     [bad(f'{c["name"]} has both motion and motion_lost. It can only be one') for c in controls if c.get('motion') and c.get('motion_lost')]
-    places, pieces, cols = ({p['name']: p for p in r.get(k, [])} for k in ('places', 'pieces', 'collections')); curves = r.get('curves', {})
+    places, pieces, cols, rigs = ({p['name']: p for p in r.get(k, [])} for k in ('places', 'pieces', 'collections', 'rigs')); curves = r.get('curves', {})
     parts, mats = r.get('parts', {}), r.get('materials', {}); seen_parts, seen_mats = set(), set()
     def file(where, at):
         if not inside(where): bad(f'{at}: {where} is outside the library')
@@ -197,7 +203,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
             if isinstance(v, dict):
                 (kind, n), = v.items()
                 if kind == 'material': material(n, at)
-                elif kind != 'assembly' and n not in {'piece': pieces, 'collection': cols, 'curve': curves}[kind]: bad(f'{at}, {k}: there is no {kind} called {n}')
+                elif kind != 'assembly' and n not in {'piece': pieces, 'collection': cols, 'curve': curves, 'rig': rigs}.get(kind, ()): bad(f'{at}, {k}: there is no {kind} called {n}')
             else: [value(x, f'{at}, {k}') for x in (v if isinstance(v, list) else [v])]
     def spot(p):
         at = p['name']; [value(v, f'{at}, {k}') for k in ('at', 'turn', 'scale') for v in p.get(k, [])]; value(p.get('show'), f'{at}, show')
@@ -215,8 +221,47 @@ def faults(recipe, library=None, beside=None, chosen=None):
         if 'on' in p and p['on'] in places and p['on'] not in before: bad(f'{p["name"]} hangs on {p["on"]}, which has to come first')
         before.add(p['name'])
     for n, c in curves.items(): file(c['from'], n) if 'from' in c else line(c, n)
+    def poses(want, has, at):   # `has` is the rigs of the recipe being posed
+        for n, names in want.items():
+            if n not in has: bad(f'{at}: there is no rig called {n}')
+            else: [bad(f'{at}: {n} has no pose called {q}') for q in names if q not in has[n].get('poses', {})]
+    def tries():   # the numbers a limit could see: as it starts, and with controls at their ends, one at a time and all at once
+        if not trials:
+            base = {c['as']: c['default'] for c in controls}
+            for names, change in [('', {}), *((f' when {c["name"]} is {c[k]:g}', {c['as']: c[k]}) for c in controls for k in ('min', 'max')), (' with every control at its smallest', low), (' with every control at its largest', high)]:
+                now = {**base, **{k: v for k, v in change.items() if k in base}, **{k: 1. for k in r.get('read', {})}}
+                for k, v in r.get('worked_out', {}).items():
+                    try: now[k] = work_out(v[1:], now) if is_formula(v) else v
+                    except (Wrong, SyntaxError): now[k] = 0
+                trials.append((names, now))
+        return trials
+    trials = []
+    for g in r.get('rigs', []):
+        at = g['name']; spot(g); file(g['from'], at); value(g.get('limits_on'), f'{at}, limits_on')
+        if 'joints' in g and g['joints']['piece'] not in pieces: bad(f'{at}: there is no piece called {g["joints"]["piece"]}')
+        for n in sorted(n for n, c in Counter(e['bone'] for e in g.get('limits', [])).items() if c > 1): bad(f'{at} limits {n} twice')
+        for e in g.get('turns_with', []):
+            value(e.get('share'), f'{at}, {e["bone"]}')
+            if e['bone'] == e['of']: bad(f'{at}: {e["bone"]} cannot copy itself')
+        turns = g.get('angles', {}); clash = sorted(set(turns) & set(known)); [bad(f'{at}: {n} is already a short name') for n in clash]
+        for n in turns:
+            if not n.isidentifier() or keyword.iskeyword(n) or n in CALLS or n in ('VIS', 'frame', 'pi', 'e', 'self', 'depsgraph'): bad(f'{at}: {n} cannot be used as a short name')
+        if not clash:
+            for ends in (known, low, high): ends.update({n: 0. for n in turns})
+            for e in g.get('limits', []):
+                where = f'{at}, {e["bone"]}'
+                if not set(e) & set('xyz'): bad(f'{where} has no x, y or z to limit')
+                for a in sorted(set(e) & set('xyz')):
+                    [value(v, f'{where}, {a}') for v in e[a]]
+                    for names, now in tries():
+                        try: least, most = (work_out(v[1:], {**now, **{n: 0. for n in turns}}) if is_formula(v) else v for v in e[a])
+                        except (Wrong, SyntaxError): continue
+                        if least > most: bad(f'{where}, {a}: the least is more than the most{names}'); break
+                        if not least <= 0 <= most: bad(f'{where}, {a}: 0 is outside the limit{names}, so it would be bent at rest'); break
+            for ends in (known, low, high): [ends.pop(n) for n in turns]
     for p in r.get('pieces', []):
         at = p['name']; spot(p)
+        if p.get('helper') and (p.get('cutter') or 'splits' in p): bad(f'{at} is a helper, so it cannot be a cutter or split')
         if p['part'] in parts: seen_parts.add(p['part'])
         else: bad(f'{at}: {p["part"]} is not in parts')
         if 'collection' in p and p['collection'] not in cols: bad(f'{at}: there is no collection called {p["collection"]}')
@@ -243,9 +288,9 @@ def faults(recipe, library=None, beside=None, chosen=None):
         f = child(p['from'], library, beside) if library else None
         if library and not f: bad(f'{p["name"]}: there is no recipe for {p["from"]}'); continue
         if f:
-            theirs = {c['name']: c for c in read(f).get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
+            inner = read(f); poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name']); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
     for q in r.get('ready_made', []):
-        mine = {c['name']: c for c in controls}
+        mine = {c['name']: c for c in controls}; poses(q.get('pose', {}), rigs, q['name'])
         for k, v in q.get('settings', {}).items():
             if k not in mine: bad(f'{q["name"]} sets {k}, which is not a control')
             elif not mine[k]['min'] <= v <= mine[k]['max']: bad(f'{q["name"]}: {k} is outside its limits')
@@ -344,7 +389,7 @@ def files(path, library, only=None, strict=False):
     def needs(level, swap):
         w = set()
         for _, _, r in all_:
-            w |= {library / (x + '.blend') for x in {*r.get('parts', {}).values(), *(c['from'] for c in r.get('curves', {}).values() if 'from' in c), *(p['mesh']['from'] for p in r.get('pieces', []) if 'mesh' in p), *(v['from'] for v in r.get('read', {}).values())}}
+            w |= {library / (x + '.blend') for x in {*r.get('parts', {}).values(), *(c['from'] for c in r.get('curves', {}).values() if 'from' in c), *(p['mesh']['from'] for p in r.get('pieces', []) if 'mesh' in p), *(g['from'] for g in r.get('rigs', [])), *(v['from'] for v in r.get('read', {}).values())}}
             w |= {material_file(library, r['materials'][m], level) for m in used_materials(r, swap) if m in r.get('materials', {})}
         return sorted(map(str, w))
     first = {n: needs(l, s) for n, l, s in chosen}; todo = sorted({f for w in first.values() for f in w})

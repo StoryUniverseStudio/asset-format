@@ -45,6 +45,16 @@ class Recipes(unittest.TestCase):
     def test_hair(self):
         r = copy.deepcopy(GOOD); r['pieces'][0]['start'] = 'hair'; self.assertEqual(faults(r), [])
         self.bad(lambda r: r['pieces'][0].update(start='wire'), 'one of'); self.bad(lambda r: r['pieces'][0].update(start='hair', path={'points': [[0, 0, 0], [0, 0, 1]]}), 'only one'); self.bad(lambda r: r['pieces'][0].update(start='hair', cutter=True), 'cannot be cut')
+    def test_rigs(self):
+        def rigged():
+            r = copy.deepcopy(GOOD); r['parts']['Joints'] = 'cat/Cat'; r['pieces'].append({'name': 'joints', 'part': 'Joints', 'settings': {'Rig': {'rig': 'bones'}}, 'helper': True}); r['pieces'][0]['settings']['Rig'] = {'rig': 'bones'}
+            r['rigs'] = [{'name': 'bones', 'from': 'cat/Cat', 'object': 'Cat', 'joints': {'piece': 'joints'}, 'turns_with': [{'bone': 'twist.{s}', 'of': 'paw.{s}', 'axes': 'y', 'share': .5, 'repeat': {'each': ['s'], 'rows': [['L'], ['R']]}}], 'angles': {'toes': {'bone': 'toes', 'axis': 'x'}},
+                          'limits': [{'bone': 'claw', 'x': ['=min(0,-60-toes)', '=40*W']}], 'limits_on': '=min(1,W)', 'poses': {'Sit': {'paw.L': [90, 0, 0]}}}]; r['ready_made'][0]['pose'] = {'bones': ['Sit']}; return r
+        self.assertEqual(faults(rigged()), []); self.assertEqual([(c['bone'], c['of']) for c in expand(rigged())['rigs'][0]['turns_with']], [('twist.L', 'paw.L'), ('twist.R', 'paw.R')])
+        for change, words in ((lambda r, g: g.update({'from': '../cat/Cat'}), 'outside'), (lambda r, g: g['joints'].update(piece='jonts'), 'no piece'), (lambda r, g: g['limits'].append({'bone': 'claw'}), 'twice'), (lambda r, g: g['limits'][0].update(x=[5, 1]), 'least is more'), (lambda r, g: g['limits'][0].update(x=[0, '=tows']), 'do not know'),
+                              (lambda r, g: r['pieces'][0]['settings'].update(Length='=toes'), 'do not know'), (lambda r, g: g['angles'].update(W=g['angles']['toes']), 'already'), (lambda r, g: g['turns_with'].append({'bone': 'a', 'of': 'a'}), 'itself'), (lambda r, g: r['ready_made'][0].update(pose={'bones': ['Stand']}), 'no pose'),
+                              (lambda r, g: r['ready_made'][0].update(pose={'cat': ['Sit']}), 'no rig'), (lambda r, g: r['pieces'][1]['settings'].update(Rig={'rig': 'bone'}), 'bone'), (lambda r, g: r['pieces'][1].update(cutter=True), 'helper'), (lambda r, g: g['limits'][0].update(x=['=W*10-9', 10]), 'when Width is 1.6'), (lambda r, g: g['limits'].append({'bone': 'ear'}), 'no x, y or z'), (lambda r, g: g['limits'][0].update(x=[2, 5]), 'bent at rest'), (lambda r, g: g['poses'].update(Lie={'paw.L': [90, 0]}), ''), (lambda r, g: g.update(name='top'), 'two things')):
+            r = rigged(); change(r, r['rigs'][0]); got = faults(r); self.assertTrue(any(words in q for q in got), (words, got))
     def test_swaps(self): self.assertEqual(used_materials(GOOD, {'Oak': 'Pine'}), {'Pine'})
     def test_strict_uses_the_tagged_list(self):   # a recipe with no parts, so nothing has to be opened in Blender
         with tempfile.TemporaryDirectory() as d:

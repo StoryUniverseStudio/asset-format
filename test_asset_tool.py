@@ -113,6 +113,9 @@ class Folders(unittest.TestCase):
         (self.top / 'box/Box.json').write_text(json.dumps({'recipe': 1, 'name': 'Box', 'controls': [{'name': 'Side', 'choices': [{'value': 0, 'name': 'Left'}, {'value': 1, 'name': 'Right'}]}, {'name': 'Lid', 'on_off': True}, {'name': 'Width'}]}))
         i = {'offers': [{'name': 'Box', 'kind': 'collection', 'settings': [{'name': n, 'type': 'integer', 'description': 'x'} for n in ('Side', 'Lid', 'Width')]}]}; T.name_choices(self.top / 'box', {'recipes': ['Box.json']}, i)
         self.assertEqual([s.get('choices') for s in i['offers'][0]['settings']], [['Left', 'Right'], ['Off', 'On'], None])
+    def test_rigs_come_from_the_recipe(self):
+        (self.top / 'box/Box.json').write_text(json.dumps({'recipe': 1, 'name': 'Box', 'rigs': [{'name': 'rig', 'from': 'x/X', 'object': 'X', 'limits': [{'bone': 'a', 'x': [0, 1]}], 'poses': {'Sitting': {}}}]}))
+        i = {'offers': [{'name': 'Box', 'kind': 'collection'}, {'name': 'Lid', 'kind': 'node_group'}]}; T.name_choices(self.top / 'box', {'recipes': ['Box.json']}, i); self.assertEqual([o.get('rigs') for o in i['offers']], [[{'name': 'rig', 'poses': ['Sitting'], 'limits': True}], None])
     def test_catalogue(self):
         (self.top / 'nail/asset.json').write_text(json.dumps({**GOOD, 'dependencies': {}, 'name': 'nail', 'version': '2.1.0'})); c = T.catalogue(self.top)
         self.assertEqual((c['nail']['used_by'], c['box']['older_parts'], c['box']['made_with']), (['box'], {'nail': ['2.0.0', '2.1.0']}, {'nail': '2.0.0', 'wood': '1.0.0'})); self.assertNotIn('older_parts', c['wood'])
