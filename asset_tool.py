@@ -508,23 +508,26 @@ def pretty(v, at=0, width=140):
 def newest_parts(r, data):
     """The dependency lists for an asset whose recipes or garments say where everything comes from: each part at the version beside it, which should be the latest. None for other assets."""
     import recipe
-    if data.get('garments') and not data.get('recipes'):   # a garment's parts come ready-made, and it can't be worn without them
-        try: names = set(recipe.sources([(f, None, json.loads((r / f).read_text(encoding='utf-8'))) for f in data['garments']]))
-        except (recipe.Wrong, OSError, ValueError) as e: sys.exit(f'{r.name}: {e}')
-        names |= {Path(t).relative_to(r.parent).parts[0] for ts in (used_by_files([r]) or {}).values() for t in ts or [] if Path(t).is_relative_to(r.parent)}; there = {n: read(r.parent / n)[0] for n in sorted(names - {r.name})}; lost = [n for n, d in there.items() if not d]
-        if lost: sys.exit(f'{lost[0]} is not beside it, so its version is not known')
-        return {**data.get('dependencies', {}), 'open': {'/'.join(d['repository'].split('/')[3:5]): d['version'] for d in there.values()}}
     each = [recipe.expand(recipe.whole(r / f, r.parent)) for f in data.get('recipes', [])]
-    if not each or not all('uses' in d for d in each): return None
-    from_ = recipe.sources([(f, None, d) for f, d in zip(data['recipes'], each)]); private = [n for n, ref in from_.items() if not recipe.source(ref)[0].startswith('github:')]
+    try: worn = [json.loads((r / f).read_text(encoding='utf-8')) for f in data.get('garments', [])]; needs_ = set(recipe.sources([(f, None, g) for f, g in zip(data.get('garments', []), worn)])) - {r.name}   # clothes can't be worn without these, so they go in open
+    except (recipe.Wrong, OSError, ValueError) as e: sys.exit(f'{r.name}: {e}')
+    if not each and not worn or not all('uses' in d for d in each): return None
+    made = recipe.sources([(f, None, d) for f, d in zip(data.get('recipes', []), each)]); from_ = recipe.sources([*((f, None, d) for f, d in zip(data.get('recipes', []), each)), *((f, None, g) for f, g in zip(data.get('garments', []), worn))]); from_.pop(r.name, None); made.pop(r.name, None)
+    private = [n for n, ref in from_.items() if not recipe.source(ref)[0].startswith('github:')]
     if private: sys.exit(f'{private[0]} comes from {recipe.source(from_[private[0]])[0]}, so this cannot be published and asset.json cannot list it')
     lost = [n for n in from_ if not read(r.parent / n)[0]]
     if lost: sys.exit(f'{lost[0]} is not beside it, so its version is not known')
     at = {n: (recipe.source(ref)[0][7:], read(r.parent / n)[0]['version']) for n, ref in from_.items()}; seen = used_by_files([r])
     if seen is None: sys.exit('Blender was not found. Set BLENDER to the program.')
     opened = {Path(t).relative_to(r.parent).parts[0] for f in seen.values() for t in f or [] if Path(t).is_relative_to(r.parent) and not Path(t).is_relative_to(r)}
+    if not each:   # what a garment's file links to isn't in any recipe, so it's named by its own asset.json
+        for n in sorted(opened - set(at)):
+            d = read(r.parent / n)[0]
+            if not d: sys.exit(f'{n} is not beside it, so its version is not known')
+            at[n] = '/'.join(d['repository'].split('/')[3:5]), d['version']
+        return {**data.get('dependencies', {}), 'open': dict(at[n] for n in sorted(at))}
     tool = re.search(r"^VERSION = '([\d.]+)'", (Path(__file__).resolve().parent / 'compile.py').read_text(encoding='utf-8'), re.M)[1]
-    return {'open': {k: v for n, (k, v) in sorted(at.items()) if n in opened}, 'build': dict(sorted([*at.values(), ('StoryUniverseStudio/asset-format', tool)]))}
+    return {'open': dict(at[n] for n in sorted(at) if n in opened | needs_), 'build': dict(sorted([*(at[n] for n in made), ('StoryUniverseStudio/asset-format', tool)]))}
 
 def catalogue(library):
     """Every asset in a folder, what it was made with, and what uses it."""

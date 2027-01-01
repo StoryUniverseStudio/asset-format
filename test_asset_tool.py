@@ -71,6 +71,12 @@ class Folders(unittest.TestCase):
         self.make('shirt', type='model', garments=['Shirt.garment.json'], interface=offer('shirt', 'object', 'Shirt'), **new); d = self.top / 'shirt'; get = lambda: json.loads((d / 'asset.json').read_text()); put = lambda g: (d / 'Shirt.garment.json').write_text(json.dumps(g)); told = lambda: T.garment_faults(d, get())
         self.assertIn('not here', told()[0][0]); put(shirt); self.assertEqual(told(), ([], {'kit', 'cotton'})); self.links = []
         self.assertEqual(T.newest_parts(d, get()), {'open': {'someone/cotton': '1.2.0', 'someone/kit': '1.2.0'}})   # so that fetch brings what it's worn with
+        self.links = [str(self.top / 'wood/wood.blend')]; self.assertEqual(T.newest_parts(d, get())['open'], {'someone/cotton': '1.2.0', 'someone/kit': '1.2.0', 'someone/wood': '1.0.0'})   # with what its file links to
+        (d / 'Box.json').write_text(json.dumps({'recipe': 1, 'name': 'Box', 'size': 1, 'uses': {'wood': 'github:someone/wood', 'nail': 'github:someone/nail'}, 'parts': {'Wood': 'wood/wood', 'Nail': 'nail/nail'}, 'pieces': [{'name': 'side', 'part': 'Wood'}, {'name': 'pin', 'part': 'Nail'}]}))
+        both = T.newest_parts(d, {**get(), 'recipes': ['Box.json']}); self.assertEqual(both['open'], {'someone/cotton': '1.2.0', 'someone/kit': '1.2.0', 'someone/wood': '1.0.0'}); self.assertEqual({k.split('/')[1] for k in both['build']}, {'asset-format', 'nail', 'wood'})   # a recipe beside it changes nothing for the garment
+        seen, T.used_by_files = T.used_by_files, lambda folders: None
+        for more in ({}, {'recipes': ['Box.json']}): self.assertRaises(SystemExit, T.newest_parts, d, {**get(), **more})   # without Blender nobody knows what the files link to
+        T.used_by_files = seen; self.links = []
         for change, words in (({'parts': {'Wears': 'kit/kit'}}, 'no node group called Wears'), ({'materials': {'Cloth': {'from': 'cotton/cotton', 'name': 'Gray'}}}, 'no material called Gray'), ({'uses': {n: f'github:someone/{n}' for n in ('shirt', 'kit')}}, 'cotton is used'), ({'uses': {**shirt['uses'], 'wood': 'github:someone/wood'}}, 'nothing here uses it'), ({'uses': {**shirt['uses'], 'cotton': {'from': 'mine:cotton', 'digest': 'sha256:' + 'a' * 64}}}, 'other people cannot get'), ({'pieces': []}, 'Shirt.garment.json')):
             put({**shirt, **change}); self.assertTrue(any(words in x for x in told()[0]), (change, told()[0]))
         put(shirt); (d / 'Hat.garment.json').write_text('{}'); self.assertEqual(told()[0], ['Hat.garment.json is not in garments'])
