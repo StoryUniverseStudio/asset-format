@@ -265,7 +265,7 @@ It moves with that place, and is hidden when that assembly is. `at` says which p
 `pose` names one of the rig's `sizes`. The compiler tries poses along it until the place named by `with` is as high as the one in `reach`. `at` moves that point, in metres along the place's own axes, such as from a grip to the tip of a pencil: `{"pose": "Right writing", "reach": {"assembly": "desk", "place": "top front"}, "with": "right pen grip", "at": [-0.033, 0, 0]}`.
 
 - Poses are taken in order, so sit first, then hold the pencil, then write.
-- Only the height is matched. Where a hand lands across the desk depends on where the chair is.
+- The height is matched, at the desk top under the hand. If the top slopes, the hand follows it. Where a hand lands across the desk depends on where the chair is. `up_to`, below, puts the chair at the right distance.
 - When `with` is also `by`, heights count from the floor that the chair stands on, so the feet stay on it.
 - If no pose gets there, the build stops and gives the heights that would work. `sizes` can also name a pose for anything higher, `"above": "Sitting, feet hanging"`. The build says when it takes it.
 - It's worked out when the file is built, so build again after changing the chair, the age or the height.
@@ -279,6 +279,23 @@ Two things are set once, in the figure's own recipe, and then work on every chai
 
 - `settle` turns some bones a little more, until a place rests on a piece of the same figure. `turn` is the furthest it may go, in degrees, either way. `with` can be a list, and then the lowest one counts. Steps are taken in order, so a hand can come down, roll if the thumb has sunk in, and come down again. `"lift": true` is for that roll: it only acts on something below the surface. It measures the real surface. It only works with `reach`.
 - `keeps` moves the figure forward until its own place, `calf`, is clear of the other one, `seat front`. Someone with short legs then sits further forward. It does nothing if the chair has no such place.
+
+**Chairs at desks:** new in 1.14.0. `up_to` puts a chair at a desk, in place of `at` and `turn`:
+
+```json
+{"name": "table", "from": "work-table/Work table", "at": [0, 0, 0], "turn": [0, 0, 0.4]},
+{"name": "chair", "from": "windsor-chair/Windsor chair", "up_to": {"assembly": "table", "place": "top front", "for": "woman"}},
+{"name": "woman", "from": "human-figure/Human figure", "on": {"assembly": "chair", "place": "sitting place", "by": "seat"}}
+```
+
+The chair turns to face the desk, and stops when the body of whoever is named in `for` is 30 mm from the edge. `gap` changes that distance, and `along` moves the chair along the edge, both in metres. The desk comes first, then the chair, then the person.
+
+**To make your own desk work,** give it one place on the front edge of its top, with -Y pointing out of the desk. A chair needs the two places described above. Nothing else is made for one desk or chair.
+
+Two entries are set once, in the figure's own recipe:
+
+- `clears`, on the place it sits by, says which piece stays clear of the edge, and the two bones it lies between: `"clears": {"piece": "body", "between": ["upper arm.L", "upper arm.R"]}`.
+- `rests`, on a piece, names a setting of its part that takes a collection. It gets each assembly that the figure's hands `reach` for, so hair lies on the desk.
 
 **Looking at things:** new in 1.13.0. `look` turns a figure's eyes, neck and head to what it names:
 

@@ -300,6 +300,9 @@ def faults(recipe, library=None, beside=None, chosen=None):
         for ends in (known, low, high): [ends.pop(n) for n in more]
         if 'on' in p and p['on'] in places and p['on'] not in before: bad(f'{p["name"]} hangs on {p["on"]}, which has to come first')
         before.add(p['name'])
+        if 'clears' in p:
+            if 'follows' not in p: bad(f'{p["name"]} has clears, which is for a place that follows a bone')
+            if p['clears']['piece'] not in pieces: bad(f'{p["name"]} clears {p["clears"]["piece"]}, which is not a piece')
         if 'keeps' in p and 'follows' not in p: bad(f'{p["name"]} has keeps, which is for a place that follows a bone')
         for n in p.get('keeps', {}):
             if n not in [q['name'] for q in r['places'] if 'follows' in q]: bad(f'{p["name"]} keeps {n}, which should be a place that follows a bone')
@@ -309,7 +312,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
             for q in r.get('rigs', []):   # the bones would wait for themselves
                 if q.get('on') == p['name']: bad(f'{q["name"]} is on {p["name"]}, which follows a bone')
     for n, c in curves.items(): file(c['from'], n) if 'from' in c else line(c, n)
-    inners = {}; sight = {}
+    inners = {}; sight = {}; clear = {}
     def poses(want, has, at, own=None):   # `has` is the rigs of the recipe being posed, and `own` its places
         for n, names in want.items():
             if n not in has: bad(f'{at}: there is no rig called {n}')
@@ -414,11 +417,19 @@ def faults(recipe, library=None, beside=None, chosen=None):
         f = child(p['from'], library, beside) if library else None
         if library and not f: bad(f'{p["name"]}: there is no recipe for {p["from"]}'); continue
         if f:
-            inner = expand(whole(f, library)); sight[p['name']] = next((g['looks'] for g in inner.get('rigs', []) if 'looks' in g), {}); inners[p['name']] = [q['name'] for q in inner.get('places', [])]; poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name'], inners[p['name']]); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
+            inner = expand(whole(f, library)); clear[p['name']] = [q['name'] for q in inner.get('places', []) if 'clears' in q]; sight[p['name']] = next((g['looks'] for g in inner.get('rigs', []) if 'looks' in g), {}); inners[p['name']] = [q['name'] for q in inner.get('places', [])]; poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name'], inners[p['name']]); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
     for p in [*r.get('assemblies', []), *r.get('pieces', [])]:
         on = p.get('on')
         if isinstance(on, dict) and inners.get(on.get('assembly')) is not None and on.get('place') not in inners[on['assembly']]: bad(f'{p["name"]}: {on["assembly"]} has no place called {on.get("place")}. It has {", ".join(inners[on["assembly"]]) or "none"}')
         if isinstance(on, dict) and 'by' in on and inners.get(p['name']) is not None and on['by'] not in inners[p['name']]: bad(f'{p["name"]} has no place of its own called {on["by"]}')
+    for i, p in enumerate(r.get('assemblies', [])):
+        if 'up_to' not in p: continue
+        t, at = p['up_to'], p['name']; who = next((q for q in r['assemblies'] if q['name'] == t.get('for')), None); on = (who or {}).get('on')
+        if {'at', 'turn', 'x', 'y', 'on'} & set(p): bad(f'{at} has up_to, which says where it goes, so it cannot have at, turn, x, y or on')
+        if t['assembly'] not in [q['name'] for q in r['assemblies'][:i]]: bad(f'{at} is drawn up to {t["assembly"]}, which has to be an assembly that comes first')
+        elif inners.get(t['assembly']) is not None and t['place'] not in inners[t['assembly']]: bad(f'{at} is drawn up to {t["place"]}, which {t["assembly"]} does not have')
+        if not isinstance(on, dict) or on.get('assembly') != at or 'by' not in on: bad(f'{at} is drawn up for {t["for"]}, who has to be on it, with by')
+        elif t['for'] in clear and on['by'] not in clear[t['for']]: bad(f'{at} is drawn up for {t["for"]}, whose {on["by"]} does not say what it clears')
     for p in r.get('assemblies', []):
         if 'look' not in p: continue
         t, at = p['look'], p['name']; held = [q['name'] for q in r.get('pieces', [])]
@@ -442,6 +453,11 @@ def faults(recipe, library=None, beside=None, chosen=None):
     for c in controls:
         if c['as'] not in used and c['name'] != 'Detail': bad(f'the control {c["name"]} does nothing')
     return list(dict.fromkeys(out))
+
+def resting(r, library, beside):   # the pieces in an assembly, and in those inside it, that lie on things such as a desk, and by which setting
+    out = {(q['name'], q['rests']) for q in r.get('pieces', []) if 'rests' in q}
+    for f in {child(p['from'], library, beside) for p in r.get('assemblies', [])} - {None}: out |= resting(expand(whole(f, library)), library, beside)
+    return out
 
 def load(path, library=None, chosen=None):
     """A checked recipe with every repeat written out. Stops if anything is wrong with it."""

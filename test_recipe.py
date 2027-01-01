@@ -1,7 +1,7 @@
 """Tests for recipe.py. Run python3 test_recipe.py. They need no Blender."""
 import copy, hashlib, json, math, subprocess, tempfile, unittest
 from pathlib import Path
-from recipe import Wrong, bases, expand, family, faults, files, material_file, pick, travel, used_materials, whole, work_out
+from recipe import resting, Wrong, bases, expand, family, faults, files, material_file, pick, travel, used_materials, whole, work_out
 
 GOOD = {'recipe': 1, 'name': 'Shelf', 'controls': [{'name': 'Width', 'as': 'W', 'default': .8, 'min': .4, 'max': 1.6, 'unit': 'm'}], 'worked_out': {'inside': '=W-0.036'},
         'parts': {'Board': 'board/Board'}, 'materials': {'Oak': 'oak/Oak'}, 'places': [{'name': 'lid'}],
@@ -188,6 +188,16 @@ class Recipes(unittest.TestCase):
             for good in ({'assembly': 'y'}, {'assembly': 'y', 'place': there, 'at': [0, 0, 1]}, {'assembly': 'x', 'place': there}, {'assembly': 'z', 'place': there}, {'point': [1, 2, 3]}): self.assertEqual(got(good), [])
             for look, words in (({'assembly': 'x'}, 'no eyes of its own'), ({'assembly': 'z'}, 'no eyes of its own'), ({'assembly': 'q'}, 'not an assembly here'), ({'assembly': 'y', 'place': 'q'}, 'does not have'), ({'piece': 'q'}, 'not a piece here'), ({'point': [1, 2]}, 'point'), ({}, 'look needs one of'), ({'point': [1, 2, 3], 'assembly': 'y'}, 'look needs one of')): w = got(look); self.assertTrue(any(words in e for e in w), (words, w))
             self.assertTrue(any('cannot set it too' in w for w in got({'assembly': 'y'}, settings={control: a['controls'][0]['default']})))
+    def test_drawn_up(self):   # chairs that find their own place at a desk, and hair that lies on it
+        with tempfile.TemporaryDirectory() as d:
+            top = Path(d); (top / 'a').mkdir(); (top / 'r').mkdir(); (top / 'a/asset.json').write_text('{}'); a = copy.deepcopy(GOOD); a['name'] = 'A'; a.pop('ready_made', None); there, piece = a['places'][0]['name'], a['pieces'][0]['name']
+            a['rigs'] = [{'name': 'rig', 'from': 'board/Bones', 'object': 'Bones'}]; a['places'].append({'name': 'seat', 'follows': {'rig': 'rig', 'bone': 'a'}, 'clears': {'piece': piece, 'between': ['a', 'b']}}); a['places'].append({'name': 'foot', 'follows': {'rig': 'rig', 'bone': 'a'}}); a['pieces'][0]['rests'] = 'Rests on'; self.assertEqual(faults(a), [])
+            for change, words in ((lambda q: q['places'][-2]['clears'].update(piece='x'), 'not a piece'), (lambda q: q['places'][0].update(clears={'piece': piece, 'between': ['a', 'b']}), 'follows a bone')): q = copy.deepcopy(a); change(q); got = faults(q); self.assertTrue(any(words in w for w in got), (words, got))
+            (top / 'a/A.json').write_text(json.dumps(a)); g = top / 'r/Room.json'
+            def got(up, by='seat', first='desk', **more): them = [{'name': 'desk', 'from': 'a/A'}, {'name': 'chair', 'from': 'a/A', 'up_to': up, **more}]; g.write_text(json.dumps({'recipe': 1, 'name': 'Room', 'uses': {'a': 'github:someone/a'}, 'assemblies': [*(them if first == 'desk' else them[::-1]), {'name': 'man', 'from': 'a/A', 'on': {'assembly': 'chair', 'place': there, 'by': by}}]})); return faults(whole(g, top), top, g.parent)
+            good = {'assembly': 'desk', 'place': there, 'for': 'man'}; self.assertEqual(got(good), []); self.assertEqual(got({**good, 'gap': .05, 'along': .2}), [])
+            room = expand(whole(g, top)); self.assertEqual(got(good), []); self.assertEqual(resting(room, top, g.parent), {(piece, 'Rests on')}); a['pieces'][0].pop('rests'); a['pieces'][0]['settings']['Ironwork'] = {'collection': 'x'}; (top / 'a/A.json').write_text(json.dumps(a)); self.assertEqual(resting(room, top, g.parent), set()); a['pieces'][0]['settings'].pop('Ironwork'); a['pieces'][0]['rests'] = 'Rests on'; (top / 'a/A.json').write_text(json.dumps(a))   # an ordinary collection, such as the nails in a board, is left alone
+            for w, words in ((got({**good, 'place': 'x'}), 'does not have'), (got({**good, 'for': 'desk'}), 'has to be on it'), (got(good, by='foot'), 'does not say what it clears'), (got(good, first='chair'), 'comes first'), (got(good, at=[0, 0, 0]), 'cannot have at'), (got({'assembly': 'desk', 'place': there}), 'for')): self.assertTrue(any(words in e for e in w), (words, w))
     def test_on_another(self):   # something held by an assembly
         with tempfile.TemporaryDirectory() as d:
             f, top = self.on(d, {}); (top / 'r').mkdir(); g = top / 'r/Room.json'; there = GOOD['places'][0]['name']

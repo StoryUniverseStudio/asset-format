@@ -406,7 +406,8 @@
       "type": "string",
       "minLength": 1
      },
-     "keeps": {"type": "object", "minProperties": 1, "description": "When the assembly is put down by this place, it moves until each of these places of its own is clear of a place on the other assembly: {\"calf\": \"seat front\"}", "additionalProperties": {"type": "string", "minLength": 1}},
+     "clears": {"type": "object", "additionalProperties": false, "required": ["piece", "between"], "description": "What stays clear of a desk when a seat is drawn up. between is the two bones it lies between, such as the upper arms", "properties": {"piece": {"type": "string", "minLength": 1}, "between": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string", "minLength": 1}}}},
+      "keeps": {"type": "object", "minProperties": 1, "description": "When the assembly is put down by this place, it moves until each of these places of its own is clear of a place on the other assembly: {\"calf\": \"seat front\"}", "additionalProperties": {"type": "string", "minLength": 1}},
      "follows": {
       "type": "object",
       "additionalProperties": false,
@@ -488,7 +489,8 @@
        "type": "number"
       }
      },
-     "look": {"type": "object", "additionalProperties": false, "description": "What a figure looks at: an assembly, with or without a place in it, a piece, or a point", "properties": {"assembly": {"type": "string"}, "place": {"type": "string"}, "piece": {"type": "string"}, "point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}, "at": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}},
+     "up_to": {"type": "object", "additionalProperties": false, "required": ["assembly", "place", "for"], "description": "Draws a seat up to an edge, such as a desk, in place of at and turn. The place is on the edge, and its -Y points out of the desk. The seat stops where the body of the person named in for is gap metres from the edge", "properties": {"assembly": {"type": "string", "minLength": 1}, "place": {"type": "string", "minLength": 1}, "for": {"type": "string", "minLength": 1}, "gap": {"type": "number", "description": "0.03 if left out"}, "along": {"type": "number", "description": "How far along the edge from the place, in metres"}}},
+      "look": {"type": "object", "additionalProperties": false, "description": "What a figure looks at: an assembly, with or without a place in it, a piece, or a point", "properties": {"assembly": {"type": "string"}, "place": {"type": "string"}, "piece": {"type": "string"}, "point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}, "at": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}},
       "on": {
       "description": "The name of a place, or a place in an assembly that is used here: {\"assembly\": name, \"place\": name}. Add \"by\" to put it down by a place of its own"
      },
@@ -677,7 +679,8 @@
      "show": {
       "description": "A number, or a formula: text that starts with ="
      },
-     "cutter": {
+     "rests": {"type": "string", "minLength": 1, "description": "A setting of its part that takes a collection. It gets the things this is used with, such as a desk someone writes at, so that hair can lie on them"},
+      "cutter": {
       "type": "boolean"
      },
      "open": {
