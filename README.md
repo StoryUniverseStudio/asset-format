@@ -66,6 +66,7 @@ This puts the repositories that Strongbox needs in folders beside it, at version
 | `blender` | No | `tested` is the version it was made and tested in |
 | `dependencies` | No | `open` and `build`, explained below |
 | `recipes` | No | The recipes an assembly is built from, explained below. New in 1.4.0 |
+| `garments` | No | The clothes it holds, as files such as `T-shirt.garment.json`. [RECIPES.md](RECIPES.md#clothes) explains them. New in 1.15.0 |
 | `presets` | No | Named settings worth keeping, such as common sizes, explained below. New in 1.7.0 |
 | `movement` | No | The settings that open, turn or bend something, explained below. New in 1.7.0 |
 | `provides`, `needs` | No | Specifications that it follows, or has to be used with, explained below. New in 1.7.0 |
@@ -78,7 +79,7 @@ The exact rules are in [asset.schema.json](asset.schema.json), a [JSON Schema](h
 
 ## Dependencies
 
-- **`open`** is needed to open the files properly. It's every repository that the Blender files link to.
+- **`open`** is needed to open the files properly. It's every repository that the Blender files link to. For clothes, it's also what they need to be worn.
 - **`build`** is only needed to rebuild the files from their recipes or scripts. Most people never need it.
 - **Something can be in both,** with the same version.
 - **The version is the one it was made and tested with.** Later versions with the same first number work too, so 1.4.0 can stand in for 1.0.0, but 2.0.0 can't.
@@ -266,7 +267,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
-- **1.15.0:** people can be dressed. `wears` is a short list of garments, from the skin outwards, and each garment's own file says how it's worn. Finding a pose for someone dressed is much faster. Something that hands rest on, or that is kept clear of a desk, can no longer have a `show` formula. Every recipe made before this builds as it did
+- **1.15.0:** people can be dressed. `wears` is a short list of garments, from the skin outwards, and each garment's own file says how it's worn. `garments` in `asset.json` lists the clothes a repository holds. Finding a pose for someone dressed is much faster. Something that hands rest on, or that is kept clear of a desk, can no longer have a `show` formula. Every recipe made before this builds as it did
 - **1.14.2:** a version can be built with only the files its list names. Before, a folder was asked for even if only other versions used it, such as the brass, pine and rosewood in Strongbox. Nothing else changes
 - **1.14.1:** fixes adjustable scenes inside scenes inside scenes. When opened, pieces that use a collection, such as a strongbox and its nails, could move out of place and leave hidden copies in the file. Build the inner scene again first, then the outer one. Nothing else changes
 - **1.14.0:** a chair can find its own place at a desk (`up_to`, `clears`), and hair can lie on the desk someone uses (`rests`). Hands that `reach` for a desk now find the top itself, so it may slope. Scenes from before this move by 0.2 mm at most where a hand was already on the desk. Older versions refuse recipes that use the new entries

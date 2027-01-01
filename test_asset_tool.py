@@ -23,6 +23,9 @@ class Format(unittest.TestCase):
         for v in ({'size': 5}, {**ok, 'size': 0}, {**ok, 'size': True}, {**ok, 'size': '5'}, {**ok, 'sha256': 'x'}, {**ok, 'url': 'https://x'}): self.assertTrue(self.bad(release_files={'a': v}), v)
         self.assertEqual(self.bad(release_files={'Box, open - Hero.blend': ok}), [])
         self.assertEqual(T.release_name('Box - Hero.blend'), 'Box.-.Hero.blend'); self.assertEqual(T.release_name('Box, open.blend'), 'Box.open.blend')
+    def test_garments(self):
+        self.assertEqual(self.bad(garments=['Shirt.garment.json']), [])
+        for v in ([], ['Shirt.json'], ['../a.garment.json'], ['a/b.garment.json'], ['a.garment.json'] * 2, 'a.garment.json'): self.assertTrue(self.bad(garments=v), v)
     def test_tags(self):
         self.assertEqual(self.bad(tags=['axe', 'hand-tool', '1800s']), [])
         for v in ([], ['axe', 'axe'], ['Axe'], ['hand tool'], ['-axe'], [''], [1], 'axe'): self.assertTrue(self.bad(tags=v), v)
@@ -61,6 +64,16 @@ class Folders(unittest.TestCase):
         return c, o.getvalue()
     def edit(self, **change): d = {**GOOD, **change}; (self.top / 'box/asset.json').write_text(json.dumps(d)); self.save('box', 'v' + d['version'])
     def expect(self, text): c, o = self.run_(T.check, [self.top / 'box']); self.assertEqual(c, 1, o); self.assertIn(text, o)
+    def test_garments(self):
+        offer = lambda n, kind, name: {'offers': [{'name': name, 'kind': kind, 'file': f'{n}.blend'}]}; new = {'$schema': 'https://example.com/v1.15.0/asset.schema.json'}
+        for n, kind, name in (('kit', 'node_group', 'Wear'), ('cotton', 'material', 'Grey')): self.make(n, version='1.2.0', interface=offer(n, kind, name))
+        shirt = {'garment': 1, 'name': 'Shirt', 'uses': {n: f'github:someone/{n}' for n in ('shirt', 'kit', 'cotton')}, 'parts': {'Wear': 'kit/kit'}, 'materials': {'Cloth': {'from': 'cotton/cotton', 'name': 'Grey'}}, 'pieces': [{'name': '{name}', 'part': 'Wear', 'mesh': {'from': 'shirt/shirt', 'object': 'Shirt'}}]}
+        self.make('shirt', type='model', garments=['Shirt.garment.json'], interface=offer('shirt', 'object', 'Shirt'), **new); d = self.top / 'shirt'; get = lambda: json.loads((d / 'asset.json').read_text()); put = lambda g: (d / 'Shirt.garment.json').write_text(json.dumps(g)); told = lambda: T.garment_faults(d, get())
+        self.assertIn('not here', told()[0][0]); put(shirt); self.assertEqual(told(), ([], {'kit', 'cotton'})); self.links = []
+        self.assertEqual(T.newest_parts(d, get()), {'open': {'someone/cotton': '1.2.0', 'someone/kit': '1.2.0'}})   # so that fetch brings what it's worn with
+        for change, words in (({'parts': {'Wears': 'kit/kit'}}, 'no node group called Wears'), ({'materials': {'Cloth': {'from': 'cotton/cotton', 'name': 'Gray'}}}, 'no material called Gray'), ({'uses': {n: f'github:someone/{n}' for n in ('shirt', 'kit')}}, 'cotton is used'), ({'uses': {**shirt['uses'], 'wood': 'github:someone/wood'}}, 'nothing here uses it'), ({'uses': {**shirt['uses'], 'cotton': {'from': 'mine:cotton', 'digest': 'sha256:' + 'a' * 64}}}, 'other people cannot get'), ({'pieces': []}, 'Shirt.garment.json')):
+            put({**shirt, **change}); self.assertTrue(any(words in x for x in told()[0]), (change, told()[0]))
+        put(shirt); (d / 'Hat.garment.json').write_text('{}'); self.assertEqual(told()[0], ['Hat.garment.json is not in garments'])
     def test_good(self): self.assertEqual(self.run_(T.check, [self.top / 'box']), (0, 'ok   box\n     . it uses a format older than 1.3.0, so copies of its parts were not looked for\n'))
     def test_unlisted_link(self): self.links.append(str(self.top / 'nail/nail.blend')); self.expect('files open nail')
     def test_unused_link(self): self.links.clear(); self.expect('no file uses it')

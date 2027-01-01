@@ -40,6 +40,7 @@
       }
     },
     "recipes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.,()-]*\\.json$"}, "description": "The recipes this assembly is built from, as files in the top folder. asset-format/compile.py turns them into Blender files."},
+    "garments": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.,()-]*\\.garment\\.json$"}, "description": "The garments in this repository, as files in the top folder. Each says how it's worn. An outfit names them in wears."},
     "interface": {
       "type": "object",
       "required": ["offers"],

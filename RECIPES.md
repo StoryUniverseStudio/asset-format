@@ -390,6 +390,8 @@ New in 1.15.0. `wears` dresses whoever a recipe builds on:
 | `outside` | The piece that the next layer goes over. Without it, the next layer goes over the one before |
 | `wearer` | Controls of the person that it needs to be at least this much, such as the height of a sole: `{"Sole height": 0.016}` |
 
+List it in the repository's `asset.json`: `"garments": ["T-shirt.garment.json"]`. `describe --write` then fills in what it needs, so `fetch` brings that too.
+
 Inside `pieces`, `covers` and `outside`, these are filled in:
 
 | Written | Becomes |

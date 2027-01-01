@@ -441,6 +441,28 @@ def recipe_faults(r, data):
         if {k: v for k, v in near(offer.get('settings', [])).items() if k != 'Shown'} != near(d.get('controls', [])) or {s['name']: s['choices'] for s in offer.get('settings', []) if 'choices' in s} != {c['name']: ['Off', 'On'] if c.get('on_off') else [q['name'] for q in c['choices']] for c in d.get('controls', []) if 'choices' in c or c.get('on_off')}: out.append(f'{f}: its controls are not the ones in {offer["file"]}. Build that file again')
     return out, uses
 
+def garment_faults(r, data):
+    """What's wrong with the garments in an asset, and the repositories they use."""
+    import recipe
+    out, uses = [], set(); rules = json.loads((Path(__file__).resolve().parent / 'recipe.schema.json').read_text(encoding='utf-8'))['$defs']; here = {p.name for p in r.glob('*.garment.json') if not p.name.startswith('.')}; told = data.get('garments', [])
+    out += [f'{f} is not in garments' for f in sorted(here - set(told))] + [f'garments lists {f}, which is not here' for f in told if f not in here]
+    if told and '$schema' in data and not since(data, 1, 15): out.append('it has garments, so $schema should point to v1.15.0 or later')
+    for f in told:
+        if f not in here: continue
+        try: g = json.loads((r / f).read_text(encoding='utf-8'), object_pairs_hook=once)
+        except ValueError as e: out.append(f'{f} is not valid JSON: {e}'); continue
+        wrong = problems(g, rules['garment'], f, rules); out += wrong
+        if wrong: continue
+        from_ = g.get('uses', {}); uses |= set(from_) - {r.name}
+        try: out += [f'{f}: {n} comes from {recipe.source(ref)[0]}, which other people cannot get' for n, ref in from_.items() if not recipe.source(ref)[0].startswith('github:')]
+        except recipe.Wrong as e: out.append(f'{f}: {e}'); continue
+        wants = [('node_group', w, n) for n, w in g.get('parts', {}).items()] + [('material', m['from'], m['name']) for m in g.get('materials', {}).values()] + [('object', p['mesh']['from'], p['mesh']['object']) for p in g['pieces'] if {'from', 'object'} <= set(p.get('mesh', {}))]; used = {w.split('/')[0] for _, w, _ in wants}
+        out += [f'{f}: {n} is used, but uses does not say where it comes from' for n in sorted(used - set(from_) - {r.name})] + [f'{f}: uses lists {n}, but nothing here uses it' for n in sorted(set(from_) - used - {r.name})]
+        for kind, where, name in dict.fromkeys(wants):
+            n, file = where.split('/', 1); there = data if n == r.name else read(r.parent / n)[0]
+            if there and 'interface' in there and not any((o['kind'], o['name'], o['file']) == (kind, name, file + '.blend') for o in there['interface']['offers']): out.append(f'{f}: {where} has no {kind.replace("_", " ")} called {name}')
+    return out, uses
+
 def look(folders):
     """What each asset offers, and any copies of its parts that it holds. Returns None without Blender."""
     exe = blender(); jobs = []
@@ -484,8 +506,14 @@ def pretty(v, at=0, width=140):
     return ('{' if isinstance(v, dict) else '[') + '\n' + ',\n'.join(rows) + '\n' + ' ' * at + ('}' if isinstance(v, dict) else ']')
 
 def newest_parts(r, data):
-    """The dependency lists for an asset whose recipes say where everything comes from: each part at the version beside it, which should be the latest. None for other assets."""
+    """The dependency lists for an asset whose recipes or garments say where everything comes from: each part at the version beside it, which should be the latest. None for other assets."""
     import recipe
+    if data.get('garments') and not data.get('recipes'):   # a garment's parts come ready-made, and it can't be worn without them
+        try: names = set(recipe.sources([(f, None, json.loads((r / f).read_text(encoding='utf-8'))) for f in data['garments']]))
+        except (recipe.Wrong, OSError, ValueError) as e: sys.exit(f'{r.name}: {e}')
+        names |= {Path(t).relative_to(r.parent).parts[0] for ts in (used_by_files([r]) or {}).values() for t in ts or [] if Path(t).is_relative_to(r.parent)}; there = {n: read(r.parent / n)[0] for n in sorted(names - {r.name})}; lost = [n for n, d in there.items() if not d]
+        if lost: sys.exit(f'{lost[0]} is not beside it, so its version is not known')
+        return {**data.get('dependencies', {}), 'open': {'/'.join(d['repository'].split('/')[3:5]): d['version'] for d in there.values()}}
     each = [recipe.expand(recipe.whole(r / f, r.parent)) for f in data.get('recipes', [])]
     if not each or not all('uses' in d for d in each): return None
     from_ = recipe.sources([(f, None, d) for f, d in zip(data['recipes'], each)]); private = [n for n, ref in from_.items() if not recipe.source(ref)[0].startswith('github:')]
@@ -550,10 +578,11 @@ def check(folders):
                 have = tags(r); newest = max(have, key=lambda t: tuple(map(int, t[1:].split('.'))), default=None)
                 if newest != 'v' + data['version']: bad.append(f"version is {data['version']}, but the newest git tag is {newest}")
                 elif git(r, 'show', f'{newest}:asset.json').stdout != (r / 'asset.json').read_text(encoding='utf-8'): bad.append(f'asset.json has changed since {newest}')
-            # what the Blender files point to
+            wrong, garment_uses = garment_faults(r, data); bad += wrong
+            # what the Blender files and garments point to
             if seen is None: notes.append('Blender was not found, so its files were not checked')
             else:
-                need = set()
+                need = set(garment_uses)
                 for f, targets in seen.items():
                     if Path(f).is_relative_to(r):
                         if targets is None: bad.append(f'{Path(f).name} did not open'); continue
