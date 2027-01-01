@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.11.0'   # the same as the asset-format release it comes in
+VERSION = '1.12.0'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -40,7 +40,11 @@ def renamed(n, old, new): return new if n == old else f'{new}, {n.removeprefix(o
 def sized(o, g, q):   # a pose between two others, for something of the size asked for
     how = g['sizes'][q['pose']]; e = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose.bones; long = (o.matrix_world @ e[how['from']].head - o.matrix_world @ e[how['to']].head).length; want = q['size'] / long; steps = sorted((v, k) for k, v in how['poses'].items())
     if not steps[0][0] - 1e-6 <= want <= steps[-1][0] + 1e-6: stop(f'{o.name}: {q["pose"]} takes {steps[0][0] * long:.4f} to {steps[-1][0] * long:.4f} m at this size of body, not {q["size"]:g}')
-    i = min(next((k for k in range(1, len(steps)) if want <= steps[k][0]), len(steps) - 1), len(steps) - 1); (a, x), (b, y) = steps[i - 1], steps[i]; t = min(1., max(0., (want - a) / (b - a))); return {n: [u + (w - u) * t for u, w in zip(g['poses'][x][n], g['poses'][y][n])] for n in g['poses'][x]}
+    return between(g, steps, want)
+
+
+def between(g, steps, want):   # the pose at one number along a set of them
+    i = next((k for k in range(1, len(steps)) if want <= steps[k][0]), len(steps) - 1); (a, x), (b, y) = steps[i - 1], steps[i]; t = min(1., max(0., (want - a) / (b - a))); return {n: [u + (w - u) * t for u, w in zip(g['poses'][x][n], g['poses'][y][n])] for n in g['poses'][x]}
 
 
 class Assembly:
@@ -55,7 +59,7 @@ class Assembly:
         self.loaded = inside.loaded if inside else {}; self.fixed_numbers = {k: self.stored(k, v) for k, v in recipe.get('read', {}).items()}; self.known |= self.fixed_numbers
         for k, v in recipe.get('worked_out', {}).items(): self.known[k] = self.number(v)
         self.all_tries = self.tries()
-        self.pieces = {}; self.rigs = {}; self.still = {}; self.theirs = {}; self.starts = {}; self.pose = pose or {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
+        self.pieces = {}; self.rigs = {}; self.still = {}; self.theirs = {}; self.roots = {}; self.has = {}; self.starts = {}; self.pose = pose or {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
 
     # -- values
     def tries(self):   # the numbers a formula could see: as it is now, all controls at one end, and each whole-number control at every step
@@ -327,28 +331,90 @@ class Assembly:
             (groups[own] if own else top).objects.link(o)
         return top
 
+    def meet(self, p, recipe, root, rig, place, piece):   # puts an assembly by a place of its own, and poses it until its places are as high as they should be. Worked out once, when it's built
+        view = bpy.context.view_layer; on = p['on'] if isinstance(p.get('on'), dict) else {}; by = on.get('by'); done = {}; keeps = next((q.get('keeps', {}) for q in recipe.get('places', []) if q['name'] == by), {})
+        def now(o): view.update(); return self.root.matrix_world.inverted() @ o.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world
+        def land():
+            if by: gap = now(place(by)).translation - now(root).translation; root.delta_location = -(now(root.parent).to_3x3().inverted() @ gap)
+            for mine, front in keeps.items() if by else ():   # such as calves, which stay in front of a seat
+                if front not in self.has[on['assembly']]: continue
+                edge = now(self.theirs[on['assembly']](front)).translation; way = edge - now(root.parent).translation; way.z = 0; short = (edge - now(place(mine)).translation).dot(way.normalized())
+                if way.length > 1e-6 and short > 0: root.delta_location += now(root.parent).to_3x3().inverted() @ way.normalized() * short
+        def under(tip, skin):   # how far a fingertip is above the surface it should rest on
+            at = now(tip).translation; e = skin.evaluated_get(bpy.context.evaluated_depsgraph_get()); now_skin = now(skin); back = now_skin.inverted(); up = (back.to_3x3() @ Vector((0, 0, 1))).normalized(); start = back @ (at - Vector((0, 0, .08)))
+            met = []
+            for _ in range(20):   # everything straight up through the fingertip, and whether each surface faces up
+                hit, spot, face, _i = e.ray_cast(start, up)
+                if not hit: break
+                z = (now_skin @ spot).z - at.z
+                if z > .1: break
+                met.append((z, face.dot(up) > 0)); start = spot + up * 1e-5
+            own = min((i for i, (z, top) in enumerate(met) if not top and abs(z) < .008), key=lambda i: abs(met[i][0]), default=None)   # the fingertip's own underside
+            if own is not None:
+                over = [z for z, top in met[own + 1:own + 3] if top]
+                if len(over) == 2: return -max(over[0], 0.)   # inside something else, or there would be a gap after the finger's own top
+            under = [z for z, top in met[:own] if top and (own is not None or z < 0)]; return -under[-1] if under else None
+        def settle(g, o, q):   # turns a little more, until what should rest on the body does
+            rest = g['sizes'][q['pose']].get('settle', []); names = [recipes.listed(e['with']) for e in rest]
+            for n, e in enumerate(rest):
+                was = {b: [math.degrees(v) for v in o.pose.bones[b].rotation_euler] for b in e['turn']}; tips, skin = [place(k) for k in names[n]], piece(e['onto']); tried = []
+                def turned(k): return {b: [u + w * k for u, w in zip(was[b], e['turn'][b])] for b in was}
+                def off(k): self.take(o, g, [turned(k)]); x = min((u for u in (under(t, skin) for t in tips) if u is not None), default=None); tried.append((math.inf if x is None else abs(x), k)); return x
+                u = off(0.); x, y = 0., 0. if u is None else .2 if u > 0 else -.2
+                if e.get('lift') and (u is None or u > -.001): self.take(o, g, [turned(0.)]); continue   # not sunk in, so leave it
+                for _ in range(8):
+                    if u is None or min(tried)[0] < .001: break
+                    w = off(y)
+                    if w is None or abs(w - u) < 1e-6: break
+                    x, y, u = y, min(1., y + .35, max(-1., y - .35, y - w * (y - x) / (w - u))), w
+                    if x == y: break
+                best = min(tried); last = turned(best[1] if best[0] < math.inf else 0.); self.take(o, g, [last]); done[g['name']].append(last)
+                if best[0] > .005 and not any(set(names[n]) & set(k) for k in names[n + 1:]): print(f'{p["name"]}: {", ".join(names[n])} is {"not over" if best[0] == math.inf else f"{best[0] * 1000:.0f} mm from"} {e["onto"]}')
+        for g in recipe.get('rigs', []):
+            o = rig(g['name']); done[g['name']] = []
+            for q in p.get('pose', {}).get(g['name'], ()):
+                if not recipes.is_reach(q): self.take(o, g, [q]); done[g['name']].append(sized(o, g, q) if recipes.is_sized(q) else q); continue
+                land(); a, b = q['reach']['assembly'], q['reach']['place']; seat = q['with'] == by; goal = now(self.theirs[a](b)).translation.z; want = goal - now(self.roots[a]).translation.z if seat else goal   # sitting on something, it stands on the same floor
+                steps = sorted((v, k) for k, v in g['sizes'][q['pose']]['poses'].items()); mine = place(q['with']); tip = Vector(q.get('at', (0, 0, 0)))
+                def off(v): self.take(o, g, [between(g, steps, v)]); m = now(mine); return m.translation.z + (m.to_3x3().normalized() @ tip).z - (now(root).translation.z if seat else 0) - want
+                x, y = steps[0][0], steps[-1][0]; u, w = off(x), off(y); best = min((abs(u), x), (abs(w), y))
+                top = g['sizes'][q['pose']].get('above')
+                if top and max(u, w) < -.005: self.take(o, g, [top]); done[g['name']].append(top); print(f'{p["name"]}: {b} on {a} is {want:.3f} m high, more than {q["pose"]} reaches, so it takes {top}'); settle(g, o, q); continue
+                if u * w > 0 and best[0] > .005: stop(f'{p["name"]}: {q["pose"]} can put {q["with"]} {want + min(u, w):.3f} to {want + max(u, w):.3f} m high, and {b} on {a} is {want:.3f} m')
+                for _ in range(20):
+                    if best[0] < .0003 or u * w > 0: break
+                    v = (x * w - y * u) / (w - u); e = off(v); best = min(best, (abs(e), v))
+                    if e * w < 0: x, u = y, w
+                    else: u /= 2
+                    y, w = v, e
+                last = between(g, steps, best[1]); self.take(o, g, [last]); done[g['name']].append(last); settle(g, o, q)
+        land(); return done
+
     def put_assembly(self, scene, p):
         safe(p['from']); called = renamed(self.r.get('prefix', f'{self.name}, ') + p['name'], self.name, self.called) if self.inside else self.r.get('prefix', f'{self.name}, ') + p['name']; holder = self.holder(p)
         file = recipes.child(p['from'], self.library, BESIDE)   # in its own repository, or beside this recipe
         if not file: stop(f'missing the recipe {p["from"]}.json')
         recipe = recipes.load(file, self.library, [(p['name'], self.level, self.swap)]); lost = set(p.get('settings', {})) - {c['name'] for c in recipe.get('controls', [])}
         if lost: stop(f'{p["name"]} sets {sorted(lost)}, which {recipe["name"]} does not have')
+        self.has[p['name']] = {q['name'] for q in recipe.get('places', [])}
         if self.level:   # fixed shapes, straight from its recipe
-            a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called, p.get('pose')).build(scene); a.path, a.entry = p['from'], p; self.parts_of.append(a); self.theirs[p['name']] = a.places.__getitem__; a.root.parent = holder; self.place_it(a.root, p); return
+            a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called, None if recipes.meets(p) else p.get('pose')).build(scene); a.path, a.entry = p['from'], p; self.parts_of.append(a); self.theirs[p['name']] = a.places.__getitem__; self.roots[p['name']] = a.root; a.root.parent = holder; self.place_it(a.root, p)
+            if recipes.meets(p): a.pose = self.meet(p, recipe, a.root, a.rigs.__getitem__, a.places.__getitem__, a.pieces.__getitem__)
+            return
         first = self.load(p['from'], 'collections', recipe['name']); view = bpy.context.view_layer; had = set(bpy.data.collections); were = set(bpy.data.objects); scene.collection.children.link(first); first.override_hierarchy_create(scene, view, do_fully_editable=True)
         new = next(c for c in bpy.data.collections if c not in had and c.override_library and c.override_library.reference == first)
         for up in [scene.collection, *(c for c in bpy.data.collections if not c.library)]: [up.children.unlink(c) for c in list(up.children) if c in (first, new)]
         if recipe.get('assemblies'): new = self.gather(recipe, called, new, had, [o for o in bpy.data.objects if o not in were and not o.library and o.override_library])
         self.top.children.link(new); new.name = called; objects = {o.override_library.reference: o for o in new.all_objects}; [setattr(o, 'name', renamed(old.name, recipe['name'], called)) for old, o in objects.items()]
         self.theirs[p['name']] = lambda n: next(o for old, o in objects.items() if old.name == recipe.get('prefix', f'{recipe["name"]}, ') + n)
-        root = next(o for old, o in objects.items() if not old.parent and 'Shown' in old.keys()); root.parent = holder; self.place_it(root, p)
+        root = next(o for old, o in objects.items() if not old.parent and 'Shown' in old.keys()); root.parent = holder; self.place_it(root, p); self.roots[p['name']] = root
         for k, v in p.get('settings', {}).items():
             root[k] = self.number(v)
             if is_formula(v): self.drive(root, f'["{k}"]', -1, v[1:])
         root.update_tag()
         if p.get('pose'): view.update()   # a linked rig has no pose until then
-        for g in recipe.get('rigs', []):
-            if g['name'] in p.get('pose', {}): self.take(next(o for old, o in objects.items() if old.name == recipe.get('prefix', f'{recipe["name"]}, ') + g['name']), g, p['pose'][g['name']])
+        if recipes.meets(p): view.update(); self.meet(p, recipe, root, *[self.theirs[p['name']]] * 3)
+        else: [self.take(self.theirs[p['name']](g['name']), g, p['pose'][g['name']]) for g in recipe.get('rigs', []) if g['name'] in p.get('pose', {})]
         shown = self.showing(p); self.drive(root, '["Shown"]', -1, 'VIS' if shown == 1 else f'({shown[1:] if is_formula(shown) else shown})*VIS')
 
     def build(self, scene):

@@ -423,6 +423,7 @@ def recipe_faults(r, data):
         if d.get('rigs') and '$schema' in data and not since(data, 1, 8): out.append(f'{f} has rigs, so $schema should point to v1.8.0 or later')
         if any('shift' in g for g in d.get('rigs', [])) and '$schema' in data and not since(data, 1, 10): out.append(f'{f} has a rig with shift, so $schema should point to v1.10.0 or later')
         if recipe.holds(d) and '$schema' in data and not since(data, 1, 11): out.append(f'{f} uses follows, sizes, or a place in another assembly, so $schema should point to v1.11.0 or later')
+        if (any(recipe.meets(p) for p in d.get('assemblies', [])) or any('keeps' in p for p in d.get('places', [])) or any('above' in e or 'settle' in e for g in d.get('rigs', []) for e in g.get('sizes', {}).values())) and '$schema' in data and not since(data, 1, 12): out.append(f'{f} uses by, reach, above, settle or keeps, so $schema should point to v1.12.0 or later')
         if 'extends' in d and '$schema' in data and not since(data, 1, 9): out.append(f'{f} has extends, so $schema should point to v1.9.0 or later')
         wrong = recipe.faults(d, r.parent, r); out += [f'{f}: {w}' for w in wrong[:10]]
         if wrong: continue

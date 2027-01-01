@@ -406,6 +406,7 @@
       "type": "string",
       "minLength": 1
      },
+     "keeps": {"type": "object", "minProperties": 1, "description": "When the assembly is put down by this place, it moves until each of these places of its own is clear of a place on the other assembly: {\"calf\": \"seat front\"}", "additionalProperties": {"type": "string", "minLength": 1}},
      "follows": {
       "type": "object",
       "additionalProperties": false,
@@ -488,7 +489,7 @@
       }
      },
      "on": {
-      "description": "The name of a place, or a place in an assembly that is used here: {\"assembly\": name, \"place\": name}"
+      "description": "The name of a place, or a place in an assembly that is used here: {\"assembly\": name, \"place\": name}. Add \"by\" to put it down by a place of its own"
      },
      "from": {
       "type": "string",
@@ -1022,6 +1023,8 @@
          "minLength": 1,
          "description": "Sizes are shares of the distance between where these two bones start"
         },
+        "settle": {"type": "array", "description": "What should come to rest on the body, such as hands on a lap. Used by reach only", "items": {"type": "object", "additionalProperties": false, "required": ["with", "onto", "turn"], "properties": {"with": {"description": "A place that follows this rig, or a list of them. The lowest one counts"}, "lift": {"type": "boolean", "description": "Only to lift something that has sunk in. Anything above the surface is left as it is"}, "onto": {"type": "string", "minLength": 1, "description": "A piece"}, "turn": {"type": "object", "minProperties": 1, "description": "The furthest each bone may turn, in degrees, either way", "additionalProperties": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}}}},
+        "above": {"type": "string", "minLength": 1, "description": "The pose for a place that is higher than any of these reach. Used by reach only"},
         "poses": {
          "type": "object",
          "minProperties": 2,
@@ -1085,7 +1088,7 @@
     "type": "array",
     "minItems": 1,
     "items": {
-     "description": "The name of a pose, or angles for some bones: {\"forearm.R\": [80, 0, 0]}. Or a size in metres for a pose with sizes: {\"pose\": \"Right grip\", \"size\": 0.03}"
+     "description": "The name of a pose, or angles for some bones: {\"forearm.R\": [80, 0, 0]}. Or a size in metres for a pose with sizes: {\"pose\": \"Right grip\", \"size\": 0.03}. Or, inside another recipe, a pose that reaches a height: {\"pose\": \"Sitting\", \"reach\": {\"assembly\": \"chair\", \"place\": \"sitting place\"}, \"with\": \"seat\"}"
     }
    }
   }

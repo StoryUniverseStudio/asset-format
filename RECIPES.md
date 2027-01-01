@@ -233,7 +233,7 @@ Each number is a share of the distance between where the two bones start. Asking
 {"name": "right grip", "follows": {"rig": "rig", "bone": "hand.R", "from": "middle 1.R", "to": "middle 1.R"}, "at": [0, -0.28, "=0.7-0.004*bend_R"]}
 ```
 
-`at` counts from the start of the bone, along its own axes. With `from`, it counts from the start of that bone instead. Its formulas can use the rig's `angles`, so a place can move out as a hand opens. With `to`, it's in shares of the distance between where the two bones start, so it grows with the body. Without `to`, it's in metres. A ready-made version keeps the place where the pose put it.
+Give a place a name that no piece has, or Blender renames one of them. `at` counts from the start of the bone, along its own axes. With `from`, it counts from the start of that bone instead. Its formulas can use the rig's `angles`, so a place can move out as a hand opens. With `to`, it's in shares of the distance between where the two bones start, so it grows with the body. Without `to`, it's in metres. A ready-made version keeps the place where the pose put it.
 
 ### An assembly inside an assembly
 
@@ -253,6 +253,32 @@ It's linked, and all of its controls can still be reached. `settings`, `show`, `
 ```
 
 It moves with that place, and is hidden when that assembly is. `at` says which part of the object is held: here, 78 mm above its foot.
+
+**Sitting, and reaching for things:** new in 1.12.0. `by` puts an assembly down by a place of its own, and turns with what it's on. `reach` picks the pose that gets there:
+
+```json
+{"name": "chair", "from": "windsor-chair/Windsor chair"},
+{"name": "woman", "from": "human-figure/Human figure", "on": {"assembly": "chair", "place": "sitting place", "by": "seat"},
+ "pose": {"rig": [{"pose": "Sitting", "reach": {"assembly": "chair", "place": "sitting place"}, "with": "seat"}]}}
+```
+
+`pose` names one of the rig's `sizes`. The compiler tries poses along it until the place named by `with` is as high as the one in `reach`. `at` moves that point, in metres along the place's own axes, such as from a grip to the tip of a pencil: `{"pose": "Right writing", "reach": {"assembly": "desk", "place": "top front"}, "with": "right pen grip", "at": [-0.033, 0, 0]}`.
+
+- Poses are taken in order, so sit first, then hold the pencil, then write.
+- Only the height is matched. Where a hand lands across the desk depends on where the chair is.
+- When `with` is also `by`, heights count from the floor that the chair stands on, so the feet stay on it.
+- If no pose gets there, the build stops and gives the heights that would work. `sizes` can also name a pose for anything higher, `"above": "Sitting, feet hanging"`. The build says when it takes it.
+- It's worked out when the file is built, so build again after changing the chair, the age or the height.
+
+Two things are set once, in the figure's own recipe, and then work on every chair:
+
+```json
+"sizes": {"Sitting": {"from": "shin.L", "to": "foot.L", "poses": {...}, "settle": [{"with": "left fingertip", "onto": "body", "turn": {"forearm.L": [-19, 0, 0]}}]}}
+{"name": "seat", "follows": {...}, "keeps": {"calf": "seat front"}}
+```
+
+- `settle` turns some bones a little more, until a place rests on a piece of the same figure. `turn` is the furthest it may go, in degrees, either way. `with` can be a list, and then the lowest one counts. Steps are taken in order, so a hand can come down, roll if the thumb has sunk in, and come down again. `"lift": true` is for that roll: it only acts on something below the surface. It measures the real surface. It only works with `reach`.
+- `keeps` moves the figure forward until its own place, `calf`, is clear of the other one, `seat front`. Someone with short legs then sits further forward. It does nothing if the chair has no such place.
 
 ### Building on another recipe
 

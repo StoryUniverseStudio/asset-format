@@ -26,6 +26,9 @@ SUMS = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lamb
 TESTS = {ast.Lt: lambda a, b: a < b, ast.Gt: lambda a, b: a > b, ast.LtE: lambda a, b: a <= b, ast.GtE: lambda a, b: a >= b, ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b}
 
 def is_sized(q): return isinstance(q, dict) and isinstance(q.get('pose'), str)   # a pose for something of a size, such as a grip. Not angles for a bone called pose
+def listed(v): return v if isinstance(v, list) else [v]
+def is_reach(q): return is_sized(q) and 'reach' in q   # a pose that goes as far along a set as it takes to get something to a height
+def meets(p): return isinstance(p.get('on'), dict) and 'by' in p['on'] or any(is_reach(q) for v in p.get('pose', {}).values() for q in v)   # has to be worked out beside what it's put with
 def holds(r):   # whether it uses anything that came with 1.11.0
     poses = [q for p in [*r.get('assemblies', []), *r.get('ready_made', [])] for v in p.get('pose', {}).values() for q in v]
     return any('follows' in p for p in r.get('places', [])) or any('sizes' in g for g in r.get('rigs', [])) or any(isinstance(p.get('on'), dict) for p in [*r.get('pieces', []), *r.get('assemblies', [])]) or any(isinstance(q, dict) for q in poses)
@@ -280,7 +283,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
         if isinstance(p.get('on'), dict):
             on = p['on']
             if p not in r.get('pieces', []) and p not in r.get('assemblies', []): bad(f'{at}: only a piece or an assembly can go on a place in another assembly')
-            elif set(on) != {'assembly', 'place'} or not all(isinstance(v, str) for v in on.values()): bad(f'{at}: on should be the name of a place, or an assembly and a place in it')
+            elif set(on) - ({'by'} if p in r.get('assemblies', []) else set()) != {'assembly', 'place'} or not all(isinstance(v, str) for v in on.values()): bad(f'{at}: on should be the name of a place, or an assembly and a place in it')
             elif on['assembly'] not in [q['name'] for q in r.get('assemblies', [])]: bad(f'{at}: there is no assembly called {on["assembly"]}')
         elif 'on' in p and p['on'] not in places: bad(f'{at}: there is no place called {p["on"]}')
     def line(c, at):
@@ -297,18 +300,31 @@ def faults(recipe, library=None, beside=None, chosen=None):
         for ends in (known, low, high): [ends.pop(n) for n in more]
         if 'on' in p and p['on'] in places and p['on'] not in before: bad(f'{p["name"]} hangs on {p["on"]}, which has to come first')
         before.add(p['name'])
+        if 'keeps' in p and 'follows' not in p: bad(f'{p["name"]} has keeps, which is for a place that follows a bone')
+        for n in p.get('keeps', {}):
+            if n not in [q['name'] for q in r['places'] if 'follows' in q]: bad(f'{p["name"]} keeps {n}, which should be a place that follows a bone')
         if 'follows' in p:
             if p['follows']['rig'] not in rigs: bad(f'{p["name"]}: there is no rig called {p["follows"]["rig"]}')
             if 'on' in p: bad(f'{p["name"]} follows a bone, so it cannot be on a place too')
             for q in r.get('rigs', []):   # the bones would wait for themselves
                 if q.get('on') == p['name']: bad(f'{q["name"]} is on {p["name"]}, which follows a bone')
     for n, c in curves.items(): file(c['from'], n) if 'from' in c else line(c, n)
-    def poses(want, has, at):   # `has` is the rigs of the recipe being posed
+    inners = {}
+    def poses(want, has, at, own=None):   # `has` is the rigs of the recipe being posed, and `own` its places
         for n, names in want.items():
             if n not in has: bad(f'{at}: there is no rig called {n}')
             else:
                 for q in names:
-                    if is_sized(q):
+                    if is_reach(q):
+                        to = q['reach']
+                        if own is None: bad(f'{at}: only an assembly inside this recipe can reach for something'); continue
+                        if set(q) - {'at'} != {'pose', 'reach', 'with'} or not isinstance(to, dict) or set(to) != {'assembly', 'place'} or not isinstance(q['with'], str): bad(f'{at}: a pose that reaches needs pose, reach with an assembly and a place in it, and with, a place of its own'); continue
+                        if q['pose'] not in has[n].get('sizes', {}): bad(f'{at}: {n} has no sizes for {q["pose"]}')
+                        if q['with'] not in own: bad(f'{at} has no place of its own called {q["with"]}')
+                        if 'at' in q and not (isinstance(q['at'], list) and len(q['at']) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in q['at'])): bad(f'{at}: at, in a pose that reaches, needs three numbers')
+                        if to['assembly'] == at or to['assembly'] not in inners: bad(f'{at} reaches for {to["assembly"]}, which has to be an assembly that comes first')
+                        elif inners[to['assembly']] is not None and to['place'] not in inners[to['assembly']]: bad(f'{at}: {to["assembly"]} has no place called {to["place"]}')
+                    elif is_sized(q):
                         if set(q) != {'pose', 'size'} or isinstance(q['size'], bool) or not isinstance(q['size'], (int, float)) or q['size'] <= 0: bad(f'{at}: a sized pose needs pose, and size in metres')
                         elif q['pose'] not in has[n].get('sizes', {}): bad(f'{at}: {n} has no sizes for {q["pose"]}')
                     elif isinstance(q, dict): [bad(f'{at}: {b} needs three angles, in degrees') for b, t in q.items() if not (isinstance(t, list) and len(t) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in t))]
@@ -330,6 +346,12 @@ def faults(recipe, library=None, beside=None, chosen=None):
             lost = [q for q in e['poses'] if q not in g.get('poses', {})]; same = [q for q in e['poses'] if q not in lost]
             if lost: bad(f'{at}, {n}: there is no pose called {lost[0]}')
             if len(e['poses']) < 2 or len(set(e['poses'].values())) != len(e['poses']): bad(f'{at}, {n}: sizes need two or more poses, each with its own size')
+            for q in e.get('settle', []):
+                [bad(f'{at}, {n}: {k} should be a place that follows this rig') for k in listed(q['with']) if k not in [p['name'] for p in r.get('places', []) if p.get('follows', {}).get('rig') == at]]
+                if q['onto'] not in pieces: bad(f'{at}, {n}: there is no piece called {q["onto"]}')
+                [bad(f'{at}, {n}: {b} has to be turned by the poses too') for b in q['turn'] if any(b not in g['poses'][k] for k in same)]
+            if 'above' in e and e['above'] not in g.get('poses', {}): bad(f'{at}, {n}: there is no pose called {e["above"]}')
+            elif 'above' in e: same.append(e['above'])
             if any(set(g['poses'][q]) != set(g['poses'][same[0]]) for q in same): bad(f'{at}, {n}: these poses have to turn the same bones')
         if 'joints' in g and g['joints']['piece'] not in pieces: bad(f'{at}: there is no piece called {g["joints"]["piece"]}')
         if 'shift' in g:
@@ -379,7 +401,6 @@ def faults(recipe, library=None, beside=None, chosen=None):
                 else: bad(f'{at}: {q["part"]} is not in parts')
             value(q.get('show'), at)
         if 'splits' in p and p['splits']['on'] not in places: bad(f'{at}: there is no place called {p["splits"]["on"]}')
-    inners = {}
     for p in r.get('assemblies', []):
         if isinstance(p.get('on'), dict) and p['on'].get('assembly') not in inners and p['on'].get('assembly') in [q['name'] for q in r['assemblies']]: bad(f'{p["name"]} is on {p["on"]["assembly"]}, which has to come first')
         inners[p['name']] = None; spot(p); settings(p.get('settings', {}), p['name'])
@@ -387,10 +408,11 @@ def faults(recipe, library=None, beside=None, chosen=None):
         f = child(p['from'], library, beside) if library else None
         if library and not f: bad(f'{p["name"]}: there is no recipe for {p["from"]}'); continue
         if f:
-            inner = expand(whole(f, library)); inners[p['name']] = [q['name'] for q in inner.get('places', [])]; poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name']); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
+            inner = expand(whole(f, library)); inners[p['name']] = [q['name'] for q in inner.get('places', [])]; poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name'], inners[p['name']]); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
     for p in [*r.get('assemblies', []), *r.get('pieces', [])]:
         on = p.get('on')
         if isinstance(on, dict) and inners.get(on.get('assembly')) is not None and on.get('place') not in inners[on['assembly']]: bad(f'{p["name"]}: {on["assembly"]} has no place called {on.get("place")}. It has {", ".join(inners[on["assembly"]]) or "none"}')
+        if isinstance(on, dict) and 'by' in on and inners.get(p['name']) is not None and on['by'] not in inners[p['name']]: bad(f'{p["name"]} has no place of its own called {on["by"]}')
     for q in r.get('ready_made', []):
         mine = {c['name']: c for c in controls}; poses(q.get('pose', {}), rigs, q['name'])
         for k, v in q.get('settings', {}).items():

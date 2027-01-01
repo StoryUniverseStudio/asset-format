@@ -159,6 +159,25 @@ class Recipes(unittest.TestCase):
         for change, words in ((lambda r: r['ready_made'][0]['pose']['rig'].append({'pose': 'grab', 'size': .03}), 'no sizes for grab'), (lambda r: r['ready_made'][0]['pose']['rig'].append({'pose': 'hold', 'size': 0}), 'size in metres'), (lambda r: r['ready_made'][0]['pose']['rig'].append({'pose': 'hold'}), 'size in metres'), (lambda r: r['ready_made'][0]['pose']['rig'].append({'a': [1, 2]}), 'three angles'),
                 (lambda r: r['rigs'][0]['sizes']['hold']['poses'].update(other=.5), 'no pose called other'), (lambda r: r['rigs'][0]['sizes']['hold']['poses'].update(wide=.1), 'its own size'), (lambda r: two['wide'].update(c=[0, 0, 0]), 'same bones'), (lambda r: r['pieces'][0].update(at=['=bend', 0, 0]), 'uses bend')):
             q = copy.deepcopy(r); two = q['rigs'][0]['poses']; change(q); got = faults(q); self.assertTrue(any(words in g for g in got), (words, got))
+    def test_reach(self):   # a pose that goes as far as it takes, and an assembly put down by a place of its own
+        with tempfile.TemporaryDirectory() as d:
+            top = Path(d); (top / 'a').mkdir(); (top / 'r').mkdir(); (top / 'a/asset.json').write_text('{}'); a = copy.deepcopy(GOOD); a['name'] = 'A'; a.pop('ready_made', None); there = a['places'][0]['name']
+            a['rigs'] = [{'name': 'rig', 'from': 'board/Bones', 'object': 'Bones', 'poses': {'low': {'a': [0, 0, 0]}, 'high': {'a': [9, 0, 0]}}, 'sizes': {'sit': {'from': 'a', 'to': 'b', 'poses': {'low': .1, 'high': .9}}}}]; (top / 'a/A.json').write_text(json.dumps(a)); g = top / 'r/Room.json'
+            good = {'pose': 'sit', 'reach': {'assembly': 'x', 'place': there}, 'with': there, 'at': [0, 0, .1]}
+            def got(on=None, **change):
+                q = {k: v for k, v in {**good, **change}.items() if v is not None}
+                g.write_text(json.dumps({'recipe': 1, 'name': 'Room', 'uses': {'a': 'github:someone/a'}, 'assemblies': [{'name': 'x', 'from': 'a/A'}, {'name': 'y', 'from': 'a/A', 'on': on or {'assembly': 'x', 'place': there, 'by': there}, 'pose': {'rig': [q]}}]})); return faults(whole(g, top), top, g.parent)
+            self.assertEqual(got(), [])
+            for wrong, words in ((got({'assembly': 'x', 'place': there, 'by': 'nowhere'}), 'no place of its own called nowhere'), (got(pose='stand'), 'no sizes for stand'), (got(**{'with': 'nowhere'}), 'no place of its own called nowhere'), (got(**{'with': None}), 'needs pose, reach'), (got(at=[1, 2]), 'three numbers'),
+                    (got(reach={'assembly': 'x', 'place': 'nowhere'}), 'x has no place called nowhere'), (got(reach={'assembly': 'y', 'place': there}), 'comes first'), (got(reach='x'), 'needs pose, reach')): self.assertTrue(any(words in w for w in wrong), (words, wrong))
+            a['rigs'][0]['sizes']['sit']['above'] = 'high'; (top / 'a/A.json').write_text(json.dumps(a)); self.assertEqual(got(), []); a['rigs'][0]['sizes']['sit']['above'] = 'hang'; self.assertTrue(any('no pose called hang' in w for w in faults(a))); a['rigs'][0]['sizes']['sit']['above'] = 'high'
+            a['ready_made'] = [{'name': 'Alone', 'pose': {'rig': [good]}}]; self.assertTrue(any('only an assembly inside' in w for w in faults(a)))
+    def test_settle_and_keeps(self):   # hands that rest on the lap, and calves that stay clear of the seat
+        r = copy.deepcopy(GOOD); r['parts']['Bones'] = 'board/Bones'; r['pieces'].append({'name': 'body', 'part': 'Bones', 'settings': {'Rig': {'rig': 'rig'}}}); on = {'rig': 'rig', 'bone': 'a'}
+        r['rigs'] = [{'name': 'rig', 'from': 'board/Bones', 'object': 'Bones', 'poses': {'low': {'a': [0, 0, 0]}, 'high': {'a': [9, 0, 0]}}, 'sizes': {'sit': {'from': 'a', 'to': 'b', 'poses': {'low': .1, 'high': .9}, 'settle': [{'with': 'tip', 'onto': 'body', 'turn': {'a': [5, 0, 0]}}]}}}]
+        r['places'] = [*r.get('places', []), {'name': 'tip', 'follows': on}, {'name': 'calf', 'follows': on}, {'name': 'seat', 'follows': on, 'keeps': {'calf': 'seat front'}}]; self.assertEqual(faults(r), [])
+        for change, words in ((lambda s, r: s.update({'with': 'x'}), 'place that follows this rig'), (lambda s, r: s.update({'with': ['tip', 'x']}), 'x should be a place'), (lambda s, r: s.update(onto='x'), 'no piece called x'), (lambda s, r: s['turn'].update(c=[1, 0, 0]), 'turned by the poses'), (lambda s, r: s['turn'].update(a=[1]), 'turn'), (lambda s, r: r['places'][-1].update(keeps={'x': 'seat front'}), 'keeps x'), (lambda s, r: r['places'][-1].pop('follows'), 'has keeps')):
+            q = copy.deepcopy(r); change(q['rigs'][0]['sizes']['sit']['settle'][0], q); got = faults(q); self.assertTrue(any(words in g for g in got), (words, got))
     def test_on_another(self):   # something held by an assembly
         with tempfile.TemporaryDirectory() as d:
             f, top = self.on(d, {}); (top / 'r').mkdir(); g = top / 'r/Room.json'; there = GOOD['places'][0]['name']
