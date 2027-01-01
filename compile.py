@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.14.2'   # the same as the asset-format release it comes in
+VERSION = '1.15.0'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -355,6 +355,21 @@ class Assembly:
                     elif any(own(c, x) for c in [was, *was.children_recursive] for x in c.objects): q.value = copy(was)
         return top
 
+    def only(self, recipe, piece):   # shows just the pieces that finding a pose measures, and gives back what puts the rest right. Clothes and hair are slow, and nothing is fitted to them. What a shown piece needs is worked out even while it's hidden
+        names = {e['onto'] for g in recipe.get('rigs', []) for z in g.get('sizes', {}).values() for e in z.get('settle', [])} | {q['clears']['piece'] for q in recipe.get('places', []) if 'clears' in q} | {n for g in recipe.get('rigs', []) for n in g.get('looks', {}).get('from', [])}; was = []
+        for q in recipe.get('pieces', []):
+            o = piece(q['name'])
+            if not o: continue   # left out of this version
+            f = o.animation_data and o.animation_data.drivers.find('hide_viewport'); f = None if not f or f.mute else f; was.append((o, o.hide_viewport, f))
+            if f: f.mute = True
+            o.hide_viewport = q['name'] not in names
+        def back():
+            for o, hidden, f in was:
+                o.hide_viewport = hidden
+                if f: f.mute = False
+            bpy.context.view_layer.update()
+        return back
+
     def meet(self, p, recipe, root, rig, place, piece):   # puts an assembly by a place of its own, and poses it until its places are as high as they should be. Worked out once, when it's built
         view = bpy.context.view_layer; on = p['on'] if isinstance(p.get('on'), dict) else {}; by = on.get('by'); done = {}; keeps = next((q.get('keeps', {}) for q in recipe.get('places', []) if q['name'] == by), {})
         def now(o): view.update(); return self.root.matrix_world.inverted() @ o.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world
@@ -526,8 +541,11 @@ class Assembly:
         if self.level:   # fixed shapes, straight from its recipe
             a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called, None if recipes.meets(p) else p.get('pose')).build(scene); a.path, a.entry = p['from'], p; self.parts_of.append(a); self.theirs[p['name']] = a.places.__getitem__; self.roots[p['name']] = a.root; a.root.parent = holder; self.place_it(a.root, p)
             self.aside += [o for o in a.pieces.values() if o.type == 'CURVES' and not o.hide_viewport] if recipes.meets(p) or 'look' in p else []; [setattr(o, 'hide_viewport', True) for o in self.aside]   # hair is slow, and nothing is fitted to it
+            back = self.only(recipe, a.pieces.get) if recipes.meets(p) else None
             if recipes.meets(p): a.pose = self.meet(p, recipe, a.root, a.rigs.__getitem__, a.places.__getitem__, a.pieces.__getitem__)
-            self.tops[p['name']] = a.top; self.within[p['name']] = recipe, lambda n: a.pieces.get(n) or a.rigs[n], a.root, a; self.rest(p, recipe); self.drawn_up(p, recipe); self.touch(p, recipe); return
+            self.tops[p['name']] = a.top; self.within[p['name']] = recipe, lambda n: a.pieces.get(n) or a.rigs[n], a.root, a; self.rest(p, recipe); self.drawn_up(p, recipe); self.touch(p, recipe)
+            if back: back()
+            return
         first = self.load(p['from'], 'collections', recipe['name']); view = bpy.context.view_layer; had = set(bpy.data.collections); were = set(bpy.data.objects); lies = self.lying(first, recipe); scene.collection.children.link(first); first.override_hierarchy_create(scene, view, do_fully_editable=True)
         new = next(c for c in bpy.data.collections if c not in had and c.override_library and c.override_library.reference == first)
         for up in [scene.collection, *(c for c in bpy.data.collections if not c.library)]: [up.children.unlink(c) for c in list(up.children) if c in (first, new)]
@@ -545,9 +563,11 @@ class Assembly:
             if is_formula(v): self.drive(root, f'["{k}"]', -1, v[1:])
         root.update_tag()
         if p.get('pose'): view.update()   # a linked rig has no pose until then
+        back = self.only(recipe, lambda n: next((o for old, o in objects.items() if old.name == recipe.get('prefix', f'{recipe["name"]}, ') + n), None)) if recipes.meets(p) else None
         if recipes.meets(p): view.update(); self.meet(p, recipe, root, *[self.theirs[p['name']]] * 3)
         else: [self.take(self.theirs[p['name']](g['name']), g, p['pose'][g['name']]) for g in recipe.get('rigs', []) if g['name'] in p.get('pose', {})]
         self.tops[p['name']] = new; self.within[p['name']] = recipe, self.theirs[p['name']], root, None; self.rest(p, recipe); self.drawn_up(p, recipe); self.touch(p, recipe)
+        if back: back()
         shown = self.showing(p); self.drive(root, '["Shown"]', -1, 'VIS' if shown == 1 else f'({shown[1:] if is_formula(shown) else shown})*VIS')
 
     def build(self, scene):

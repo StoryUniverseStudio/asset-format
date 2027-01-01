@@ -1,7 +1,7 @@
 """Tests for recipe.py. Run python3 test_recipe.py. They need no Blender."""
 import copy, hashlib, json, math, subprocess, tempfile, unittest
 from pathlib import Path
-from recipe import resting, Wrong, bases, expand, family, faults, files, material_file, pick, travel, used_materials, whole, work_out
+from recipe import resting, Wrong, bases, expand, family, faults, files, garments, material_file, pick, travel, used_materials, whole, work_out
 
 GOOD = {'recipe': 1, 'name': 'Shelf', 'controls': [{'name': 'Width', 'as': 'W', 'default': .8, 'min': .4, 'max': 1.6, 'unit': 'm'}], 'worked_out': {'inside': '=W-0.036'},
         'parts': {'Board': 'board/Board'}, 'materials': {'Oak': 'oak/Oak'}, 'places': [{'name': 'lid'}],
@@ -145,6 +145,72 @@ class Recipes(unittest.TestCase):
             f, top = self.on(d, {'hello': 1}); self.assertTrue(any('unknown entry' in x for x in faults(whole(f, top), top, f.parent)))
             f.write_text(json.dumps({**GOOD, 'change': {}}))
             with self.assertRaisesRegex(Wrong, 'only means something with extends'): whole(f, top)
+    # ---- clothes
+    SHIRT = {'garment': 1, 'name': 'Shirt', 'uses': {'elm': 'github:someone/elm'}, 'parts': {'Cloth': 'board/Board'}, 'materials': {'Cloth': {'from': 'elm/Elm', 'name': 'Elm'}}, 'settings': {'Fit': '=fits', 'Loose': 1}, 'controls': [{'name': 'Fit', 'as': 'fits', 'default': 1., 'min': 0, 'max': 1}],
+             'wearer': {'Width': 1.5}, 'outside': '{name}', 'covers': [{'part': 'Cloth', 'settings': {'Garment': {'piece': '{name}'}}}],
+             'pieces': [{'name': '{name}', 'part': 'Cloth', 'settings': {'Body': {'wearer': 'body'}, 'Under': {'below': True}, 'Fit': {'setting': 'Fit'}, 'Loose': {'setting': 'Loose'}, 'Stuff': {'slot': 'Cloth'}}}]}
+    def wear(self, d, wears, shirt={}, base=None, **over):
+        f, top = self.on(d, {'uses': {'b': 'github:someone/b', 'hats': 'github:someone/hats'}, 'wears': wears, **over}, lambda r: (r.update(wearer={'body': 'top', 'unbent': 'top'}), (base or (lambda r: None))(r))); (top / 'hats').mkdir(exist_ok=True); (top / 'hats/Shirt.garment.json').write_text(json.dumps({**self.SHIRT, **shirt})); return f, top
+    def over(self, top, name='C', on='a/A', **more):   # another outfit on top
+        (top / 'a').mkdir(exist_ok=True); g = top / f'a/{name}.json'; g.write_text(json.dumps({'recipe': 1, 'name': name, 'extends': on, **more})); return g
+    VEST, COAT = {'name': 'vest', 'from': 'hats/Shirt'}, {'name': 'coat', 'from': 'hats/Shirt', 'settings': {'Loose': 2}, 'materials': {'Cloth': 'Oak'}}
+    def seen(self, f, top): r = whole(f, top); self.assertEqual(faults(r, top, f.parent), []); return r, {q['name']: q for q in r['pieces']}, {c['name']: c for c in r['controls']}
+    def test_wears(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, top = self.wear(d, [self.VEST, self.COAT]); r, p, c = self.seen(f, top)
+            self.assertEqual(p['vest']['settings'], {'Body': {'piece': 'top'}, 'Fit': '=fits', 'Loose': 1, 'Stuff': {'material': 'Elm'}})   # nothing is under the first, so it has no Under
+            self.assertEqual((p['coat']['settings']['Under'], p['coat']['settings']['Loose'], p['coat']['settings']['Stuff']), ({'piece': 'vest'}, 2, {'material': 'Oak'}))
+            self.assertEqual([q['settings'] for q in p['skin']['then'][1:]], [{'Garment': {'piece': 'vest'}}, {'Garment': {'piece': 'coat'}}]); self.assertTrue(p['top']['helper']); self.assertNotIn('helper', p['skin']); self.assertEqual(len(p['top']['then']), 1)
+            self.assertEqual((len(c), c['Width']['default'], r['uses']['elm']), (len(GOOD['controls']) + 1, 1.5, 'github:someone/elm')); self.assertEqual([x.name for x in garments(f, top)], ['Shirt.garment.json'])
+    def test_wears_on_top(self):   # everything is put together first, and then dressed once
+        with tempfile.TemporaryDirectory() as d:
+            f, top = self.wear(d, [self.VEST, self.COAT]); r, p, c = self.seen(self.over(top, wears=[{'name': 'cape', 'from': 'hats/Shirt'}]), top); self.assertEqual((p['cape']['settings']['Under'], len(p['skin']['then'])), ({'piece': 'coat'}, 4))
+            r, p, c = self.seen(self.over(top, without={'wears': ['vest']}), top); self.assertEqual(('vest' in p, 'Under' in p['coat']['settings'], len(p['skin']['then'])), (False, False, 2))   # taken off, and the next one closes up
+            g = self.over(top, without={'wears': ['vest', 'coat']}); r, p, c = self.seen(g, top); self.assertEqual(('skin' in p, 'helper' in p['top'], 'Fit' in c, 'hats' in r['uses'], garments(g, top)), (False, False, False, False, []))
+            h = self.over(top, 'Silk', materials={'Silk': 'elm/Elm'}, uses={'elm': 'github:someone/elm'}, wears=[{'name': 'cape', 'from': 'hats/Shirt', 'materials': {'Cloth': 'Silk'}}]); self.seen(h, top); r, p, c = self.seen(self.over(top, 'D', 'a/Silk', without={'wears': ['cape']}), top); self.assertEqual(('Silk' in r['materials'], 'cape' in p), (False, False))
+            r, p, c = self.seen(self.over(top, change={'wears': {'coat': {'settings': {'Loose': 3}}}}), top); self.assertEqual(p['coat']['settings']['Loose'], 3)
+            r, p, c = self.seen(self.over(top, change={'pieces': {'top': {'settings': {'Depth': 7}}}}), top); self.assertEqual((p['top']['settings']['Depth'], p['skin']['settings']['Depth']), (7, 7))   # the body that shows changes along with the whole one
+            one = self.over(top, 'One', uses={'elm': 'github:someone/elm'}, materials={'Silk': 'elm/Elm'}, change={'pieces': {'vest': {'settings': {'Loose': 9}, 'materials': {'Trim': 'Silk'}}}}, copy={'spare vest': {'of': 'vest'}}); self.assertEqual(self.seen(one, top)[1]['vest']['settings']['Loose'], 9)
+            r, p, c = self.seen(self.over(top, 'D', 'a/One', without={'wears': ['vest']}), top); self.assertEqual(('vest' in p, 'spare vest' in p, 'Silk' in r['materials']), (False, False, False))   # an earlier outfit's changes go with the garment
+            for more in ({}, {'change': {'pieces': {'vest': {'settings': {'Loose': 4}}}}}):   # and don't come back on a new one of the same name
+                off = self.over(top, 'Off', 'a/One', without={'wears': ['vest']}); new = {'wears': [self.VEST], **more}
+                for g in (self.over(top, 'D', 'a/Off', **new), self.over(top, 'E', 'a/One', without={'wears': ['vest']}, **{'wears': [self.VEST]}) if not more else off):
+                    if g != off: r, p, c = self.seen(g, top); self.assertEqual((p['vest']['settings']['Loose'], 'spare vest' in p, 'Silk' in r['materials']), (4 if more else 1, False, False))
+            self.over(top, 'One', change={'pieces': {'vets': {}}})
+            with self.assertRaisesRegex(Wrong, 'One.json: change has vets'): whole(self.over(top, 'D', 'a/One', without={'wears': ['vest']}), top)
+            self.over(top, 'One')
+            with self.assertRaisesRegex(Wrong, 'D.json: change has vest'): whole(self.over(top, 'D', 'a/One', without={'wears': ['vest']}, change={'pieces': {'vest': {}}}), top)
+            loose = self.over(top, 'Loose', change={'controls': {'Fit': {'default': 0}, 'Width': {'default': 1.4}}, 'pieces': {'skin': {'settings': {'Depth': 8}}}}); r, p, c = self.seen(self.over(top, 'D', 'a/Loose', wears=[{'name': 'cape', 'from': 'hats/Shirt'}]), top)
+            self.assertEqual((c['Fit']['default'], c['Width']['default'], p['skin']['settings']['Depth'], p['top']['settings'].get('Depth')), (0, 1.4, 8, GOOD['pieces'][0]['settings'].get('Depth')))   # what an outfit says itself wins
+            f, top = self.wear(d, [self.VEST], change={'controls': {'Fit': {'default': 0}}}); self.assertEqual(self.seen(f, top)[2]['Fit']['default'], 0)   # in the same file as the garment that brings it
+    def test_wears_faults(self):
+        one = self.VEST; piece = lambda **q: {'shirt': {'pieces': [{'name': '{name}', 'part': 'Cloth', **q}]}}
+        for wears, more, words in (([one, one], {}, 'two garments'), ([{**one, 'settings': {'Fitt': 1}}], {}, 'no Fitt in settings'), ([{**one, 'materials': {'Cloth': 'Silk'}}], {}, 'not in materials'), ([{**one, 'materials': {'Lining': 'Oak'}}], {}, 'no Lining in materials'), ([{**one, 'from': 'hats/Hat'}], {}, 'there is no'), ([{'name': 'vest'}], {}, 'from'), ([], {}, 'empty'),
+                                   ([one], {'shirt': {'wearer': {'Hat size': 1}}}, 'no control called Hat size'), ([one], piece(settings={'B': {'wearer': 'tail'}}), 'wearer tail'), ([one], {'base': lambda r: r.pop('wearer')}, 'how to dress it'), ([one], {'shirt': {'controls': [{'name': 'Width', 'as': 'X', 'default': 1, 'min': 0, 'max': 2}]}}, 'not the same as the one'),
+                                   ([{**one, 'from': 'hats/../../x/Shirt'}], {}, 'should be repository'), ([{**one, 'from': '../x/Shirt'}], {}, ''), ([one], {'shirt': {'parts': {'Cloth': '../x/Y'}}}, ''), ([one], {'shirt': {'parts': {'Cloth': 'a/../../x/Y'}}}, 'should be repository'), ([one], piece(mesh={'from': '/x/Y', 'object': 'Z'}), 'should be repository'),
+                                   ([one], {'uses': {'b': 'github:someone/b'}}, 'hats is not in uses'), ([one, self.COAT], {'shirt': {'pieces': [{'name': 'hem', 'part': 'Cloth'}], 'outside': 'hem'}}, 'called hem, and so has vest'), ([{**one, 'name': 'top'}], {}, 'the one who wears it'), ([{**one, 'name': 'skin'}], {}, 'skin'), ([one], {'shirt': {'outside': 'x'}}, 'outside is x'),
+                                   ([one], {'shirt': {'pieces': ['x']}}, 'object'), ([one], {'shirt': {'controls': [3]}}, 'object'), ([one], {'without': {'pieces': ['collar']}}, 'nothing called that'), ([one], {'change': {'pieces': {'collar': {}}}}, 'nothing called that'), ([one], {'without': {'wears': ['hat']}}, 'nothing called that')):
+            with self.subTest(words), tempfile.TemporaryDirectory() as d:
+                with self.assertRaisesRegex(Wrong, words): r = whole(*self.wear(d, wears, **more)); raise AssertionError(r)
+        with tempfile.TemporaryDirectory() as d:
+            f, top = self.wear(d, [self.VEST, {'name': 'hat', 'from': 'hats/Hat'}]); (top / 'hats/Hat.garment.json').write_text(json.dumps({**self.SHIRT, 'uses': {'elm': {'from': 'mine:elm', 'digest': 'sha256:' + 'a' * 64}}}))
+            with self.assertRaisesRegex(Wrong, 'elm means mine:elm here, but github:someone/elm in'): whole(f, top)   # a build holds one copy of each repository
+            f, top = self.on(d, {}, lambda r: r.update(wearer={'body': 'top', 'unbent': 'gone'})); self.assertTrue(any('which is not a piece' in x for x in faults(whole(f, top), top, f.parent)))
+    def test_only(self):   # finding a pose shows just the pieces it measures, and puts the rest back as it was
+        import sys, unittest.mock as m; from types import SimpleNamespace as N
+        fake = {n: m.MagicMock() for n in ('bpy', 'numpy', 'mathutils', 'mathutils.bvhtree', 'bmesh') if n not in sys.modules}
+        with m.patch.dict(sys.modules, fake): sys.modules.pop('compile', None); import compile as c
+        sys.modules.pop('compile', None); line = N(mute=False); old = N(mute=True); thing = lambda hidden, f=None: N(hide_viewport=hidden, animation_data=N(drivers=N(find=lambda _: f)))
+        o = {'lap': thing(True), 'shirt': thing(False, line), 'body': thing(True, old), 'hair': thing(False)}
+        r = {'pieces': [{'name': n} for n in (*o, 'left out')], 'places': [{'name': 'seat', 'clears': {'piece': 'body'}}], 'rigs': [{'sizes': {'sit': {'settle': [{'onto': 'lap'}]}}}]}
+        back = c.Assembly.only(None, r, o.get); self.assertEqual({n: x.hide_viewport for n, x in o.items()}, {'lap': False, 'shirt': True, 'body': False, 'hair': True}); self.assertTrue(line.mute)
+        back(); self.assertEqual({n: x.hide_viewport for n, x in o.items()}, {'lap': True, 'shirt': False, 'body': True, 'hair': False}); self.assertEqual((line.mute, old.mute), (False, True))
+    def test_the_same_entry_twice(self):   # the one underneath may come to need what the one on top already lists
+        with tempfile.TemporaryDirectory() as d:
+            same = {'uses': {'board': 'github:someone/board', 'b': 'github:someone/b'}, 'parts': {'Board': 'board/Board'}, 'materials': {'Oak': 'oak/Oak'}}; f, top = self.on(d, same, lambda r: r.update(uses={'board': 'github:someone/board', 'oak': 'github:someone/oak'})); self.assertEqual(faults(whole(f, top), top, f.parent), [])
+            for k, v in (('uses', {'board': 'github:other/board', 'b': 'github:someone/b'}), ('parts', {'Board': 'oak/Oak'}), ('materials', {'Oak': 'board/Board'})):
+                f, top = self.on(d, {**same, k: v}, lambda r: r.update(uses={'board': 'github:someone/board', 'oak': 'github:someone/oak'}))
+                with self.assertRaisesRegex(Wrong, 'is already in ' + k): whole(f, top)
     def test_extends_inside_another(self):   # an assembly that uses one which builds on another sees all of its controls
         with tempfile.TemporaryDirectory() as d:
             f, top = self.on(d, {}); (top / 'r').mkdir(); g = top / 'r/Room.json'; put = lambda **s: g.write_text(json.dumps({'recipe': 1, 'name': 'Room', 'uses': {'a': 'github:someone/a'}, 'assemblies': [{'name': 'x', 'from': 'a/A', 'settings': s}]}))
@@ -184,7 +250,7 @@ class Recipes(unittest.TestCase):
         r = copy.deepcopy(GOOD); r['parts']['Bones'] = 'board/Bones'; r['pieces'].append({'name': 'body', 'part': 'Bones', 'settings': {'Rig': {'rig': 'rig'}}}); on = {'rig': 'rig', 'bone': 'a'}
         r['rigs'] = [{'name': 'rig', 'from': 'board/Bones', 'object': 'Bones', 'poses': {'low': {'a': [0, 0, 0]}, 'high': {'a': [9, 0, 0]}}, 'sizes': {'sit': {'from': 'a', 'to': 'b', 'poses': {'low': .1, 'high': .9}, 'settle': [{'with': 'tip', 'onto': 'body', 'turn': {'a': [5, 0, 0]}}]}}}]
         r['places'] = [*r.get('places', []), {'name': 'tip', 'follows': on}, {'name': 'calf', 'follows': on}, {'name': 'seat', 'follows': on, 'keeps': {'calf': 'seat front'}}]; self.assertEqual(faults(r), [])
-        for change, words in ((lambda s, r: s.update({'with': 'x'}), 'place that follows this rig'), (lambda s, r: s.update({'with': ['tip', 'x']}), 'x should be a place'), (lambda s, r: s.update(onto='x'), 'no piece called x'), (lambda s, r: s['turn'].update(c=[1, 0, 0]), 'turned by the poses'), (lambda s, r: s['turn'].update(a=[1]), 'turn'), (lambda s, r: r['places'][-1].update(keeps={'x': 'seat front'}), 'keeps x'), (lambda s, r: r['places'][-1].pop('follows'), 'has keeps')):
+        for change, words in ((lambda s, r: s.update({'with': 'x'}), 'place that follows this rig'), (lambda s, r: s.update({'with': ['tip', 'x']}), 'x should be a place'), (lambda s, r: s.update(onto='x'), 'no piece called x'), (lambda s, r: next(p for p in r['pieces'] if p['name'] == 'body').update(show='=W-1'), 'hidden by its show'), (lambda s, r: s['turn'].update(c=[1, 0, 0]), 'turned by the poses'), (lambda s, r: s['turn'].update(a=[1]), 'turn'), (lambda s, r: r['places'][-1].update(keeps={'x': 'seat front'}), 'keeps x'), (lambda s, r: r['places'][-1].pop('follows'), 'has keeps')):
             q = copy.deepcopy(r); change(q['rigs'][0]['sizes']['sit']['settle'][0], q); got = faults(q); self.assertTrue(any(words in g for g in got), (words, got))
     def test_look(self):   # figures that look at something
         with tempfile.TemporaryDirectory() as d:
@@ -200,7 +266,7 @@ class Recipes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             top = Path(d); (top / 'a').mkdir(); (top / 'r').mkdir(); (top / 'a/asset.json').write_text('{}'); a = copy.deepcopy(GOOD); a['name'] = 'A'; a.pop('ready_made', None); there, piece = a['places'][0]['name'], a['pieces'][0]['name']
             a['rigs'] = [{'name': 'rig', 'from': 'board/Bones', 'object': 'Bones'}]; a['places'].append({'name': 'seat', 'follows': {'rig': 'rig', 'bone': 'a'}, 'clears': {'piece': piece, 'between': ['a', 'b']}}); a['places'].append({'name': 'foot', 'follows': {'rig': 'rig', 'bone': 'a'}}); a['pieces'][0]['rests'] = 'Rests on'; self.assertEqual(faults(a), [])
-            for change, words in ((lambda q: q['places'][-2]['clears'].update(piece='x'), 'not a piece'), (lambda q: q['places'][0].update(clears={'piece': piece, 'between': ['a', 'b']}), 'follows a bone')): q = copy.deepcopy(a); change(q); got = faults(q); self.assertTrue(any(words in w for w in got), (words, got))
+            for change, words in ((lambda q: q['places'][-2]['clears'].update(piece='x'), 'not a piece'), (lambda q: q['pieces'][0].update(show='=W-1'), 'hidden by its show'), (lambda q: q['places'][0].update(clears={'piece': piece, 'between': ['a', 'b']}), 'follows a bone')): q = copy.deepcopy(a); change(q); got = faults(q); self.assertTrue(any(words in w for w in got), (words, got))
             (top / 'a/A.json').write_text(json.dumps(a)); g = top / 'r/Room.json'
             def got(up, by='seat', first='desk', **more): them = [{'name': 'desk', 'from': 'a/A'}, {'name': 'chair', 'from': 'a/A', 'up_to': up, **more}]; g.write_text(json.dumps({'recipe': 1, 'name': 'Room', 'uses': {'a': 'github:someone/a'}, 'assemblies': [*(them if first == 'desk' else them[::-1]), {'name': 'man', 'from': 'a/A', 'on': {'assembly': 'chair', 'place': there, 'by': by}}]})); return faults(whole(g, top), top, g.parent)
             good = {'assembly': 'desk', 'place': there, 'for': 'man'}; self.assertEqual(got(good), []); self.assertEqual(got({**good, 'gap': .05, 'along': .2}), [])

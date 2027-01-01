@@ -426,6 +426,7 @@ def recipe_faults(r, data):
         if (any(recipe.meets(p) for p in d.get('assemblies', [])) or any('keeps' in p for p in d.get('places', [])) or any('above' in e or 'settle' in e for g in d.get('rigs', []) for e in g.get('sizes', {}).values())) and '$schema' in data and not since(data, 1, 12): out.append(f'{f} uses by, reach, above, settle or keeps, so $schema should point to v1.12.0 or later')
         if (any('look' in p for p in d.get('assemblies', [])) or any('looks' in g for g in d.get('rigs', []))) and '$schema' in data and not since(data, 1, 13): out.append(f'{f} uses look or looks, so $schema should point to v1.13.0 or later')
         if (any('up_to' in p for p in d.get('assemblies', [])) or any('clears' in p for p in d.get('places', [])) or any('rests' in p for p in d.get('pieces', []))) and '$schema' in data and not since(data, 1, 14): out.append(f'{f} uses up_to, clears or rests, so $schema should point to v1.14.0 or later')
+        if ('wears' in d or 'wearer' in d) and '$schema' in data and not since(data, 1, 15): out.append(f'{f} uses wears or wearer, so $schema should point to v1.15.0 or later')
         if 'extends' in d and '$schema' in data and not since(data, 1, 9): out.append(f'{f} has extends, so $schema should point to v1.9.0 or later')
         wrong = recipe.faults(d, r.parent, r); out += [f'{f}: {w}' for w in wrong[:10]]
         if wrong: continue

@@ -346,6 +346,58 @@ New in 1.9.0. When one assembly is another one with something added, such as a p
 
 Use `assemblies` when the other thing stays whole, such as a desk in a room. Use `extends` when something has to go between its pieces.
 
+### Clothes
+
+New in 1.15.0. `wears` dresses whoever a recipe builds on:
+
+```json
+"extends": "human-figure/Human figure",
+"uses": {"human-figure": "github:StoryUniverseStudio/human-figure", "t-shirt": "github:someone/t-shirt", "trousers": "github:someone/trousers", "cotton": "github:someone/cotton"},
+"materials": {"Green cotton": "cotton/Cotton"},
+"wears": [
+  {"name": "trousers", "from": "trousers/Trousers", "materials": {"Cloth": "Green cotton"}},
+  {"name": "t-shirt", "from": "t-shirt/T-shirt", "settings": {"Fits the wearer": 0}}
+]
+```
+
+- **The order is from the skin outwards.** Put the T-shirt before the trousers and it's tucked in.
+- **`from`** is repository/Garment. Its repository has to be in `uses`. `materials` and `settings` are for what the garment offers, and can be left out.
+- **An outfit can build on another.** What it `wears` goes on top. `"without": {"wears": ["t-shirt"]}` takes something off, and `"change": {"wears": {"t-shirt": {"settings": {...}}}}` changes it. Everything is put together first, and the person is dressed once, at the end.
+- **`change`, `copy` and `without` can also name what garments bring,** such as their controls and pieces, and `skin`, the part of the body that shows. A change to the body itself reaches both.
+- **Taking a garment off also drops the changes made to it** and the copies made of it, for good. A new garment with the same name starts afresh.
+- **In a scene,** a dressed person is an assembly like any other.
+- **To see it written out,** run `recipe.py show`.
+
+**To make a person who can be dressed,** add `wearer` to their recipe. It names the piece that is the whole body, and the same body before it's posed, each point in the same order. An outfit turns `body` into a hidden helper that hair, desks and clothes go by, and adds `skin`, a copy with the covered parts taken away:
+
+```json
+"wearer": {"body": "body", "unbent": "unbent fitting mesh"}
+```
+
+**To make a garment,** put a small file beside its Blender file, such as `T-shirt.garment.json`:
+
+| Entry | What it is |
+| --- | --- |
+| `garment`, `name` | 1, and its name |
+| `uses`, `parts` | As in a recipe |
+| `materials` | Its slots, each with the material it has if nobody chooses: `{"Cloth": {"from": "cotton/Cotton", "name": "Grey jersey"}}` |
+| `settings` | What an outfit can set, each with its usual value. A formula can use `controls` |
+| `controls` | Controls for the person's list. Garments share one if they describe it alike, whatever its default |
+| `pieces` | Its pieces, as in a recipe |
+| `covers` | Steps for `skin`, which take away what's out of sight |
+| `outside` | The piece that the next layer goes over. Without it, the next layer goes over the one before |
+| `wearer` | Controls of the person that it needs to be at least this much, such as the height of a sole: `{"Sole height": 0.016}` |
+
+Inside `pieces`, `covers` and `outside`, these are filled in:
+
+| Written | Becomes |
+| --- | --- |
+| `{name}` in any text | The name the outfit gives it. Use it in every piece's name, so that it can be worn twice |
+| `{"wearer": "body"}`, `{"wearer": "unbent"}` | That piece of the person |
+| `{"below": true}` | What's already on. The setting is left out if nothing is |
+| `{"slot": "Cloth"}` | The material chosen for that slot |
+| `{"setting": "Ease"}` | The value of that setting |
+
 ### Repeats
 
 `repeat` makes several entries from one. It works in `pieces`, `places` and `assemblies`, and in a rig's `turns_with` and `limits`.

@@ -102,7 +102,7 @@ def read(path):
 
 # ---- one recipe that builds on another
 KEYED = ('uses', 'parts', 'materials', 'curves', 'read', 'worked_out')   # go together by key
-NAMED = ('controls', 'collections', 'places', 'assemblies', 'pieces', 'rigs')   # go together by name
+NAMED = ('controls', 'collections', 'places', 'assemblies', 'pieces', 'rigs', 'wears')   # go together by name
 
 def altered(old, new, at):
     """An entry with some of its fields changed. `settings` and other groups change one value at a time, null takes something away, and then_add puts steps on the end."""
@@ -131,14 +131,81 @@ def bases(path, library):
         out.append(up); at = up; r = read(at)
     return out
 
-def whole(path, library=None):
-    """A recipe with everything it builds on put in, so that nothing after this has to know. Its name, size, prefix and ready-made versions are always its own."""
-    r = read(path)
-    if 'extends' not in r:
-        for k in ('change', 'copy', 'without'):
-            if k in r: raise Wrong(f'{Path(path).name}: {k} only means something with extends')
-        return r
-    base = whole(bases(path, library)[0], library); me = Path(path).name; change, copy, without = (r.get(k, {}) for k in ('change', 'copy', 'without')); out = {k: v for k, v in r.items() if k not in (*KEYED, *NAMED, 'change', 'copy', 'without')}
+# ---- clothes: a short list of what someone wears, written out as pieces
+def garment_file(e, library, at):
+    """The file that says how one thing is put on."""
+    if not isinstance(e, dict) or not isinstance(e.get('from'), str) or '/' not in e['from'] or not inside(e['from']): raise Wrong(f'{at}: from should be repository/Garment, without .garment.json')
+    if library is None: raise Wrong(f'{at} needs the library')
+    return Path(library).resolve() / (e['from'] + '.garment.json')
+
+def garments(path, library):
+    """Every garment file that a recipe needs, with what it builds on counted in and what it takes off left out."""
+    return list(dict.fromkeys(garment_file(e, library, e['name']) for e in merged(path, library)[0].get('wears', [])))
+
+def dressed(r, me, library, said=(), own=None):
+    """Turns `wears` into ordinary pieces. Each garment's own file says how it's worn, and the person's recipe says, in `wearer`, which of its pieces clothes go by. Done once, after everything a recipe builds on is put together. `said` are the controls that an outfit has set itself."""
+    from asset_tool import problems
+    schema = json.loads((Path(__file__).resolve().parent / 'recipe.schema.json').read_text(encoding='utf-8')); wears = r['wears']; w = r.get('wearer'); bad = problems(wears, schema['properties']['wears'], f'{me}: wears', schema['$defs'])
+    if bad: raise Wrong(bad[0])
+    if not isinstance(w, dict) or not {'body', 'unbent'} <= set(w): raise Wrong(f'{me}: nothing it builds on has a wearer, so nothing says how to dress it')
+    r = json.loads(json.dumps(r)); pieces = {q['name']: q for q in r.get('pieces', [])}; whose = {**dict.fromkeys(pieces, 'the one who wears it'), 'skin': 'the one who wears it'}; controls = {c['name']: c for c in r.get('controls', [])}; below, cover, makes, sources, tables = None, [], {}, {}, {k: r.setdefault(k, {}) for k in ('uses', 'parts', 'materials')}
+    if w['body'] not in pieces: raise Wrong(f'{me}: wearer says its body is {w["body"]}, which is not a piece')
+    if 'skin' in pieces: raise Wrong(f'{me}: there is already a piece called skin, which is what the part of the body that shows is called')
+    def share(k, name, where, at):   # things that several garments may bring, as long as they mean the same by it
+        if tables[k].setdefault(name, where) != where: raise Wrong(f'{at}: {name} is {source(where)[0]} here, but {source(tables[k][name])[0]} elsewhere in {me}')
+    for e in wears:
+        at = f'{me}, {e["name"]}'; f = garment_file(e, library, at); g = read(f); bad = problems(g, schema['$defs']['garment'], e['from'], schema['$defs']); home = e['from'].split('/')[0]
+        if bad: raise Wrong(bad[0])
+        for where in [*g.get('parts', {}).values(), *(m['from'] for m in g.get('materials', {}).values()), *(q['mesh'].get('from') for q in g['pieces'] if isinstance(q.get('mesh'), dict))]:
+            if not isinstance(where, str) or not inside(where): raise Wrong(f'{at}: {e["from"]} takes something from {where!r}, which should be repository/File')
+        if 'uses' in r and home != own and home not in tables['uses']: raise Wrong(f'{at}: {home} is not in uses, so nothing says where it comes from')
+        given = {**g.get('settings', {}), **e.get('settings', {})}; cloth = {n: m['name'] for n, m in g.get('materials', {}).items()}
+        for k, mine in (('settings', g.get('settings', {})), ('materials', cloth)):
+            lost = [n for n in e.get(k, {}) if n not in mine]
+            if lost: raise Wrong(f'{at}: {e["from"]} has no {lost[0]} in {k}. It has {", ".join(mine) or "none"}')
+        for n, m in g.get('materials', {}).items():
+            if n not in e.get('materials', {}): share('materials', m['name'], m['from'], at); continue
+            cloth[n] = e['materials'][n]
+            if cloth[n] not in tables['materials']: raise Wrong(f'{at}: {cloth[n]} is not in materials')
+        gone = object()
+        def put(v):   # fills in who wears it, what's under it, and what was chosen
+            if isinstance(v, str): return v.replace('{name}', e['name'])
+            if isinstance(v, list): return [x for x in map(put, v) if x is not gone]
+            if not isinstance(v, dict): return v
+            if len(v) == 1:
+                (k, n), = v.items()
+                if k == 'below': return {'piece': below} if below else gone
+                for what, table in (('wearer', w), ('slot', cloth), ('setting', given)):
+                    if k != what: continue
+                    if n not in table: raise Wrong(f'{at}: {e["from"]} asks for the {what} {n}, which there is none of')
+                    return {'piece': table[n]} if k == 'wearer' else {'material': table[n]} if k == 'slot' else table[n]
+            return {k: x for k, x in ((k, put(x)) for k, x in v.items()) if x is not gone}
+        for n, where in g.get('parts', {}).items(): share('parts', n, where, at)
+        for n, ref in g.get('uses', {}).items():
+            had, who = sources.setdefault(n, (ref, at))
+            if had != ref: raise Wrong(f'{at}: {n} means {source(ref)[0]} here, but {source(had)[0]} in {who}. A build can hold only one of them')
+        for q in put(g['pieces']):
+            if q['name'] in whose: raise Wrong(f'{at}: it has a piece called {q["name"]}, and so has {whose[q["name"]]}')
+            pieces[q['name']] = q; whose[q['name']] = e['name']
+        for c in g.get('controls', []):
+            if {k: v for k, v in controls.setdefault(c['name'], c).items() if k != 'default'} != {k: v for k, v in c.items() if k != 'default'}: raise Wrong(f'{at}: its control {c["name"]} is not the same as the one already there')
+        for n, v in g.get('wearer', {}).items():   # such as how thick the sole is that they stand on. The most that anything asks for
+            if n not in controls: raise Wrong(f'{at}: {me} has no control called {n}')
+            makes[n] = max(v, makes.get(n, controls[n]['default']))
+        cover += put(g.get('covers', [])); below = put(g['outside']) if 'outside' in g else below
+        if below and below not in pieces: raise Wrong(f'{at}: {e["from"]} says its outside is {below}, which is not a piece')
+    # what's seen is a copy with the covered parts taken away. Everything else goes by the whole body, or each would wait for the other
+    body = pieces[w['body']]; pieces['skin'] = {**body, 'name': 'skin', 'then': [*body.get('then', []), *cover]}; pieces[w['body']] = {**{k: v for k, v in body.items() if k != 'open'}, 'helper': True}
+    r['pieces'] = list(pieces.values()); r['controls'] = [{**c, 'default': makes[n]} if n in makes and n not in said else c for n, c in controls.items()]; need = folders(r)
+    for n, (ref, at) in sources.items():
+        if n in need and 'uses' in r and n != own: share('uses', n, ref, at)
+    for k in tables:
+        if not r[k]: del r[k]
+    return r
+
+def joined(base, r, me, on, later=()):
+    """One recipe put on top of another. The same entry twice in uses, parts or materials is fine, because what's underneath may come to need something that the one on top already lists."""
+    change, copy, without = (r.get(k, {}) for k in ('change', 'copy', 'without')); out = {k: v for k, v in r.items() if k not in (*KEYED, *NAMED, 'change', 'copy', 'without')}
     for what, given in (('change', change), ('without', without)):
         odd = set(given) - {*KEYED, *NAMED}
         if odd: raise Wrong(f'{me}: {what} cannot have {sorted(odd)[0]}')
@@ -146,24 +213,97 @@ def whole(path, library=None):
         old = base.get(k, {}); old = dict(old) if k in KEYED else {e['name']: e for e in old}; mine = r.get(k, {}); mine = list(mine.items()) if k in KEYED else [(e['name'], e) for e in mine]
         for what, given in (('change', change), ('without', without)):
             lost = [n for n in given.get(k, ()) if n not in old]
-            if lost: raise Wrong(f'{me}: {what} has {lost[0]}, but {r["extends"]} has nothing called that in {k}')
+            if lost: raise Wrong(f'{me}: {what} has {lost[0]}, but {on} has nothing called that in {k}')
         both = set(change.get(k, ())) & set(without.get(k, ()))
         if both: raise Wrong(f'{me}: {sorted(both)[0]} is in both change and without')
         if k == 'pieces':
             made = []
             for n, how in copy.items():
-                if how.get('of') not in old: raise Wrong(f'{me}: copy {n} is of {how.get("of")}, but {r["extends"]} has no piece called that')
+                if how.get('of') not in old: raise Wrong(f'{me}: copy {n} is of {how.get("of")}, but {on} has no piece called that')
                 made.append((n, {**altered(old[how['of']], {a: b for a, b in how.items() if a != 'of'}, f'{me}, copy {n}'), 'name': n}))
             mine = made + mine
         new = {n: (altered(e, change[k][n], f'{me}, change {n}') if k in NAMED else change[k][n]) if n in change.get(k, ()) else e for n, e in old.items() if n not in without.get(k, ())}
         for n, e in mine:
-            if n in new: raise Wrong(f'{me}: {n} is already in {k} of {r["extends"]}. Put what is different under change')
+            if n in new and not (k in ('uses', 'parts', 'materials') and new[n] == e): raise Wrong(f'{me}: {n} is already in {k} of {on}. Put what is different under change')
             new[n] = e
         if new: out[k] = new if k in KEYED else list(new.values())
-    if 'extends' in base:   # where the base's own base is from is the base's business, unless something else is from there too
+    if 'wearer' in base: out.setdefault('wearer', base['wearer'])
+    if without.get('wears'):   # what's taken off takes along where it came from
+        left = folders(out)
+        for e in base.get('wears', []):
+            n = e['from'].split('/')[0]
+            if e['name'] in without['wears'] and n not in left: out.get('uses', {}).pop(n, None)
+            for m in e.get('materials', {}).values() if e['name'] in without['wears'] else ():   # and a cloth that nothing else has
+                if json.dumps(m) not in json.dumps([out.get('pieces'), out.get('wears'), [x[0] for x in later]]): out.get('materials', {}).pop(m, None)
+    if 'extends' in base and 'extends' in r:   # where the base's own base is from is the base's business, unless something else is from there too
         far = base['extends'].split('/')[0]
         if far not in r.get('uses', {}) and far not in folders(out): out.get('uses', {}).pop(far, None)
     return out
+
+def merged(path, library):
+    """A recipe with everything it builds on put in, but not dressed yet. Also the changes to things that only clothes bring, for afterwards, and the controls that an outfit has set itself."""
+    r = read(path); me = Path(path).name
+    if 'extends' not in r:
+        for k in ('change', 'copy', 'without', 'wears'):
+            if k in r: raise Wrong(f'{me}: {k} only means something with extends')
+        return r, [], set()
+    if 'wears' in r:
+        from asset_tool import problems
+        schema = json.loads((Path(__file__).resolve().parent / 'recipe.schema.json').read_text(encoding='utf-8')); bad = problems(r['wears'], schema['properties']['wears'], f'{me}: wears', schema['$defs']); names = [e.get('name') for e in r['wears'] if isinstance(e, dict)] if not bad else []; twice = [n for n in names if names.count(n) > 1]
+        if bad or twice: raise Wrong(bad[0] if bad else f'{me}: two garments are called {twice[0]}')
+    base, later, said = merged(bases(path, library)[0], library); late = {}
+    gone = []
+    if later and isinstance(r.get('without'), dict) and r['without'].get('wears'):   # changes to a garment go for good when it's taken off, even if the next one has the same name
+        under = bases(path, library)[0]; bare = joined(base, {'without': {'wears': r['without']['wears']}}, me, r['extends'], later)
+        if bare.get('wears'): bare = dressed(bare, me, library, said, Path(under).resolve().parent.name)
+        _, later, gone = finished(bare, later, path, library)
+    if 'wearer' in base: said = said | {n for n, c in r.get('change', {}).get('controls', {}).items() if isinstance(c, dict) and 'default' in c}
+    if (base.get('wears') or r.get('wears')) and isinstance(base.get('wearer'), dict):
+        r = dict(r); there = {k: set(base.get(k, {})) if k in KEYED else {e['name'] for e in base.get(k, [])} for k in (*KEYED, *NAMED)}
+        for what in ('change', 'without'):
+            for k, given in r.get(what, {}).items():
+                if k not in there or k == 'wears': continue
+                wait = [n for n in given if n not in there[k]]
+                if not wait: continue
+                late.setdefault(what, {})[k] = {n: given[n] for n in wait} if isinstance(given, dict) else wait; r[what] = {**r[what], k: {n: v for n, v in given.items() if n not in wait} if isinstance(given, dict) else [n for n in given if n not in wait]}
+        wait = {n: v for n, v in r.get('copy', {}).items() if isinstance(v, dict) and v.get('of') not in there['pieces']}
+        if wait: late['copy'] = wait; r['copy'] = {n: v for n, v in r['copy'].items() if n not in wait}
+    return tidied(joined(base, r, me, r['extends'], later), gone, later, r.get('materials', {})), [*later, *([(late, path, r['extends'])] if late else [])], said
+
+def still(late, r, by, library):
+    """An earlier outfit's waiting changes, without those to something that only a garment taken off since had brought, and what those said. What that outfit never had is refused."""
+    names = {k: set(r.get(k, {})) if k in KEYED else {e['name'] for e in r.get(k, [])} for k in (*KEYED, *NAMED)}; kept, gone = {}, []
+    for what, given in late.items():
+        for k, v in ({'pieces': given} if what == 'copy' else given).items():
+            lost = [n for n in v if (v[n].get('of') if what == 'copy' else n) not in names[k]]; gone += [v[n] for n in lost if isinstance(v, dict)]
+            if lost: whole(by, library)   # says what's wrong, if it was wrong before anything was taken off
+            left = {n: x for n, x in v.items() if n not in lost} if isinstance(v, dict) else [n for n in v if n not in lost]
+            if what == 'copy': kept[what] = left
+            else: kept.setdefault(what, {})[k] = left
+    return kept, gone
+
+def finished(r, later, path, library):
+    """A dressed recipe with the waiting changes made, those that were still wanted, and what the others said."""
+    kept, gone = [], []
+    for late, by, on in later:
+        if Path(by).resolve() != Path(path).resolve(): late, lost = still(late, r, by, library); gone += lost
+        r = {**r, **{k: v for k, v in joined(r, late, Path(by).name, on).items() if k in (*KEYED, *NAMED)}}; kept.append((late, by, on))
+    return r, kept, gone
+
+def tidied(r, gone, later, mine=()):
+    """Takes out a cloth that only the changes in `gone` had, and where it came from."""
+    rest = json.dumps([r.get('pieces'), r.get('wears'), [x[0] for x in later]])
+    for m in [m for m in r.get('materials', {}) if m not in mine and json.dumps(m) in json.dumps(gone) and json.dumps(m) not in rest]:
+        n = r['materials'].pop(m).split('/')[0]
+        if n not in folders(r): r.get('uses', {}).pop(n, None)
+    return r
+
+def whole(path, library=None):
+    """A recipe with everything it builds on put in, and dressed, so that nothing after this has to know. Its name, size, prefix and ready-made versions are always its own."""
+    r, later, said = merged(path, library)
+    if r.get('wears'): r = dressed(r, Path(path).name, library, said, Path(path).resolve().parent.name)
+    r, later, gone = finished(r, later, path, library)
+    return tidied(r, gone, later)
 
 def inside(where): return not (where.startswith(('/', '\\')) or '..' in re.split(r'[/\\]', where) or ':' in where)
 
@@ -175,7 +315,7 @@ def source(ref):
 def folders(r, chosen=None):
     """Every folder a written-out recipe takes something from. `chosen` leaves out materials that only other versions use."""
     mats = r.get('materials', {}); mats = mats if chosen is None else {m: mats[m] for _, _, swap in chosen for m in used_materials(r, swap) if m in mats}
-    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *mats.values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *r.get('rigs', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c), *([r['extends']] if 'extends' in r else [])]}
+    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *mats.values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *r.get('rigs', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c), *([r['extends']] if 'extends' in r else []), *(e['from'] for e in r.get('wears', []))]}
 
 def source_faults(r, own=None):
     """What's wrong with `uses`. `own` is the folder the recipe is in, which never has to be listed."""
@@ -220,6 +360,9 @@ def faults(recipe, library=None, beside=None, chosen=None):
     own = Path(beside).resolve().name if beside else None; out += source_faults(r, own)
     if library: out += [f'there is no folder called {n}. It comes from {source(ref)[0]}' for n, ref in r.get('uses', {}).items() if n != own and (chosen is None or n in folders(r, chosen)) and not (Path(library) / n).is_dir()]
     bad = out.append; controls = r.get('controls', []); known = {}; low = {}; high = {}
+    pieces_by = {q['name']: q for q in r.get('pieces', [])}
+    for k, n in r.get('wearer', {}).items():
+        if n not in pieces_by: bad(f'wearer says its {k} is {n}, which is not a piece')
     for n in [r['name'], *(q['name'] for q in r.get('ready_made', []))]:
         if n.startswith('.') or re.search(r'[/\\:*?"<>|\x00-\x1f]', n): bad(f'{n!r} cannot be used as a file name')
     for what, names in (('control', [c['name'] for c in controls]), ('id', [c['id'] for c in controls if 'id' in c]), ('short name', [c['as'] for c in controls] + list(r.get('read', {})) + list(r.get('worked_out', {}))), ('place', [p['name'] for p in r.get('places', [])]), ('piece, rig or assembly', [p['name'] for p in r.get('pieces', []) + r.get('rigs', []) + r.get('assemblies', [])]), ('collection', [c['name'] for c in r.get('collections', [])]), ('ready-made version', [q['name'] for q in r.get('ready_made', [])])):
@@ -304,6 +447,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
         if 'clears' in p:
             if 'follows' not in p: bad(f'{p["name"]} has clears, which is for a place that follows a bone')
             if p['clears']['piece'] not in pieces: bad(f'{p["name"]} clears {p["clears"]["piece"]}, which is not a piece')
+            elif is_formula(pieces_by.get(p['clears']['piece'], {}).get('show')): bad(f'{p["name"]} clears {p["clears"]["piece"]}, which can be hidden by its show formula. It has to be there whenever a pose is found')
         if 'keeps' in p and 'follows' not in p: bad(f'{p["name"]} has keeps, which is for a place that follows a bone')
         for n in p.get('keeps', {}):
             if n not in [q['name'] for q in r['places'] if 'follows' in q]: bad(f'{p["name"]} keeps {n}, which should be a place that follows a bone')
@@ -353,6 +497,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
             for q in e.get('settle', []):
                 [bad(f'{at}, {n}: {k} should be a place that follows this rig') for k in listed(q['with']) if k not in [p['name'] for p in r.get('places', []) if p.get('follows', {}).get('rig') == at]]
                 if q['onto'] not in pieces: bad(f'{at}, {n}: there is no piece called {q["onto"]}')
+                elif is_formula(pieces_by[q['onto']].get('show')): bad(f'{at}, {n}: {q["onto"]} can be hidden by its show formula, and something rests on it. It has to be there whenever a pose is found')
                 [bad(f'{at}, {n}: {b} has to be turned by the poses too') for b in q['turn'] if any(b not in g['poses'][k] for k in same)]
             if 'above' in e and e['above'] not in g.get('poses', {}): bad(f'{at}, {n}: there is no pose called {e["above"]}')
             elif 'above' in e: same.append(e['above'])
@@ -544,7 +689,7 @@ def files(path, library, only=None, strict=False):
     from asset_tool import SCAN, blender, digest, git, release_list
     library = Path(library).resolve(); all_ = family(path, library, only); come = sources(all_); private = [n for n, ref in come.items() if not source(ref)[0].startswith('github:')]
     if strict and private: raise Wrong(f'{private[0]} comes from {source(come[private[0]])[0]}, which other people cannot get. Something published can only use published things')
-    under = list(dict.fromkeys(b for _, p, _ in all_ for b in bases(p, library)))   # what they build on. Nothing has to be built from these, but a release still has to pin them
+    under = list(dict.fromkeys(b for _, p, _ in all_ for b in (*bases(p, library), *garments(p, library))))   # what they build on. Nothing has to be built from these, but a release still has to pin them
     chosen = pick(all_[-1][2], only); seen, known, repos = {}, {}, {}
     def needs(level, swap):
         w = set()

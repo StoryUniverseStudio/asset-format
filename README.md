@@ -266,6 +266,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.15.0:** people can be dressed. `wears` is a short list of garments, from the skin outwards, and each garment's own file says how it's worn. Finding a pose for someone dressed is much faster. Something that hands rest on, or that is kept clear of a desk, can no longer have a `show` formula. Every recipe made before this builds as it did
 - **1.14.2:** a version can be built with only the files its list names. Before, a folder was asked for even if only other versions used it, such as the brass, pine and rosewood in Strongbox. Nothing else changes
 - **1.14.1:** fixes adjustable scenes inside scenes inside scenes. When opened, pieces that use a collection, such as a strongbox and its nails, could move out of place and leave hidden copies in the file. Build the inner scene again first, then the outer one. Nothing else changes
 - **1.14.0:** a chair can find its own place at a desk (`up_to`, `clears`), and hair can lie on the desk someone uses (`rests`). Hands that `reach` for a desk now find the top itself, so it may slope. Scenes from before this move by 0.2 mm at most where a hand was already on the desk. Older versions refuse recipes that use the new entries
