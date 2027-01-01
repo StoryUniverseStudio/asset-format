@@ -7,7 +7,7 @@ Without --make, it makes the adjustable file and every ready-made one. RECIPES.m
 
 Give it an asset.json instead to make a part's presets: compile.py -- leather-strap/asset.json --make "Belt 1000:Hero"
 """
-import ast, json, math, os, sys
+import ast, re, json, math, os, sys
 import bmesh, bpy
 import numpy as np
 from mathutils import Matrix, Vector
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.10.0'   # the same as the asset-format release it comes in
+VERSION = '1.11.0'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -37,6 +37,12 @@ def words(c):   # what each number of a control means, for its tooltip. Never a 
 def renamed(n, old, new): return new if n == old else f'{new}, {n.removeprefix(old + ", ")}'
 
 
+def sized(o, g, q):   # a pose between two others, for something of the size asked for
+    how = g['sizes'][q['pose']]; e = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose.bones; long = (o.matrix_world @ e[how['from']].head - o.matrix_world @ e[how['to']].head).length; want = q['size'] / long; steps = sorted((v, k) for k, v in how['poses'].items())
+    if not steps[0][0] - 1e-6 <= want <= steps[-1][0] + 1e-6: stop(f'{o.name}: {q["pose"]} takes {steps[0][0] * long:.4f} to {steps[-1][0] * long:.4f} m at this size of body, not {q["size"]:g}')
+    i = min(next((k for k in range(1, len(steps)) if want <= steps[k][0]), len(steps) - 1), len(steps) - 1); (a, x), (b, y) = steps[i - 1], steps[i]; t = min(1., max(0., (want - a) / (b - a))); return {n: [u + (w - u) * t for u, w in zip(g['poses'][x][n], g['poses'][y][n])] for n in g['poses'][x]}
+
+
 class Assembly:
     """One recipe, being built. With `level` None it's adjustable, and formulas become drivers."""
     def __init__(self, recipe, library, title=None, level=None, settings=None, swap=None, inside=None, called=None, pose=None):
@@ -49,7 +55,7 @@ class Assembly:
         self.loaded = inside.loaded if inside else {}; self.fixed_numbers = {k: self.stored(k, v) for k, v in recipe.get('read', {}).items()}; self.known |= self.fixed_numbers
         for k, v in recipe.get('worked_out', {}).items(): self.known[k] = self.number(v)
         self.all_tries = self.tries()
-        self.pieces = {}; self.rigs = {}; self.still = {}; self.pose = pose or {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
+        self.pieces = {}; self.rigs = {}; self.still = {}; self.theirs = {}; self.starts = {}; self.pose = pose or {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
 
     # -- values
     def tries(self):   # the numbers a formula could see: as it is now, all controls at one end, and each whole-number control at every step
@@ -194,6 +200,46 @@ class Assembly:
                     if self.live and is_formula(v): self.drive(d, f'splines[0].{"bezier_points" if curved else "points"}[{i}].{part}', a, v[1:])
         return d
 
+    # -- what things hang on
+    def holder(self, p):   # a place here, a place in an assembly that is already here, or the assembly itself
+        on = p.get('on')
+        if isinstance(on, dict): return self.theirs[on['assembly']](on['place'])
+        return self.places[on] if on else self.root
+
+    def showing(self, p):   # what hangs on another assembly is hidden along with it
+        mine = p.get('show', 1); on = p.get('on')
+        if not isinstance(on, dict): return mine
+        up = self.showing(next(q for q in self.r['assemblies'] if q['name'] == on['assembly'])); each = [v for v in (mine, up) if v != 1]; return each[0] if len(each) == 1 else '=' + '*'.join(f'({v[1:] if is_formula(v) else v})' for v in each) if each else 1
+
+    def follow(self, p):   # a place that goes with a bone. Blender counts from the end of the bone, and recipes from its start
+        o, f = self.places[p['name']], p['follows']; g = next(g for g in self.r['rigs'] if g['name'] == f['rig']); rig = self.rigs[f['rig']]; b = self.bone(g, f['bone']); long = b.bone.length; turns = g.get('angles', {}); mine = {c['as']: c['name'] for c in self.controls}
+        if 'from' in f:   # turns with one bone and starts at another, which takes a second empty
+            h = self.starts[p['name']] = self.empty(f'{o.name}, start', self.top, .01); h.hide_set(True); c = h.constraints.new('COPY_LOCATION'); c.target = rig; c.subtarget = self.bone(g, f['from']).name; o.parent = h; long = 0.
+        else: h = o
+        h.parent = rig; h.parent_type = 'BONE'; h.parent_bone = b.name
+        class Swap(ast.NodeTransformer):
+            def visit_Name(_, n): return ast.parse(f'degrees({n.id})', mode='eval').body if n.id in turns else n if self.live or n.id not in self.known else ast.Constant(self.known[n.id])
+        for i, v in enumerate(p.get('at', (0, 0, 0))):
+            text = ast.unparse(Swap().visit(ast.parse(v[1:] if is_formula(v) else repr(float(v)), mode='eval'))); less = f'-{long!r}' if i == 1 and long else ''; text = f'LONG*({text}){less}' if 'to' in f else f'{text}{less}'
+            if len(text) > 255: stop(f'{p["name"]}: a formula is too long for Blender, so move some of it to worked_out: {v[:80]}...')
+            d = o.driver_add('location', i).driver; d.type = 'SCRIPTED'
+            for n in sorted(names_in(text)):
+                w = d.variables.new(); w.name = n; t = w.targets[0]
+                if n == 'LONG':
+                    w.type = 'LOC_DIFF'
+                    for t, name in zip(w.targets, (f['bone'], f['to'])): t.id = rig; t.bone_target = self.bone(g, name).name; t.transform_space = 'WORLD_SPACE'
+                elif n in turns: w.type = 'TRANSFORMS'; t.id = rig; t.bone_target = self.bone(g, turns[n]['bone']).name; t.transform_type = 'ROT_' + turns[n]['axis'].upper(); t.transform_space = 'LOCAL_SPACE'; t.rotation_mode = 'YXZ'
+                else: t.id, t.data_path = (self.root, f'["{mine[n]}"]') if n in mine else (self.workings, f'["{n}"]')
+            d.expression = text
+
+    def settle(self):   # a ready-made version has no bones, so its places stay where the pose put them
+        follows = [self.places[p['name']] for p in self.r.get('places', []) if 'follows' in p]
+        if not follows: return
+        bpy.context.view_layer.update(); dg = bpy.context.evaluated_depsgraph_get(); at = [(o, self.root.evaluated_get(dg).matrix_world.inverted() @ o.evaluated_get(dg).matrix_world) for o in follows]
+        for o, m in at: o.animation_data_clear(); o.parent_type = 'OBJECT'; o.parent_bone = ''; o.parent = self.root; o.matrix_basis = m
+        for h in self.starts.values(): bpy.data.objects.remove(h)
+        self.starts = {}
+
     # -- rigs
     def rig(self, g):   # the bones are linked. How they're turned belongs to this object
         first = self.load(g['from'], 'objects', g['object'])
@@ -224,7 +270,7 @@ class Assembly:
             c = self.bone(g, e['bone']).constraints.new('GEOMETRY_ATTRIBUTE'); c.name = 'Shift'; c.target = j; c.attribute_name = value; c.data_type = 'VECTOR'; c.domain = 'POINT'; c.sample_index = 0
             c.mix_loc = True; c.mix_rot = c.mix_scl = False; c.owner_space = 'POSE'; c.apply_target_transform = False; c.mix_mode = 'BEFORE_SPLIT'
         if self.live: self.pose_assets(g)
-        self.take(o, g, self.pose.get(g['name'], ()))
+        bpy.context.view_layer.update(); self.take(o, g, self.pose.get(g['name'], ()))
 
     def bend(self, g, o):   # what holds the bones of one skeleton
         if 'joints' in g:   # the joints follow the shape of the body, so a posed figure can change its age or height
@@ -259,7 +305,9 @@ class Assembly:
     @staticmethod
     def take(o, g, names):   # puts a rig into its poses, one on top of the other
         for q in names:
-            for b, turn in g['poses'][q].items(): o.pose.bones[b].rotation_euler = [math.radians(v) for v in turn]
+            for b, turn in (sized(o, g, q) if recipes.is_sized(q) else q if isinstance(q, dict) else g['poses'][q]).items():
+                if b not in o.pose.bones: stop(f'{o.name} has no bone called {b}')
+                o.pose.bones[b].rotation_euler = [math.radians(v) for v in turn]
 
     def pose_assets(self, g):   # each pose is listed in the Asset Browser, to apply to this rig
         o = self.rigs[g['name']]
@@ -270,31 +318,43 @@ class Assembly:
             for b in turns: o.pose.bones[b].rotation_euler = (0, 0, 0)
 
     # -- an assembly inside this one
+    def gather(self, recipe, called, new, had, objects):   # Blender forgets what is in the collections of a linked assembly that has assemblies of its own. The linked objects are all there, so they get ordinary collections
+        for c in [c for c in bpy.data.collections if c not in had and not c.library]: bpy.data.collections.remove(c)
+        top = bpy.data.collections.new(called); start = recipe.get('prefix', f'{recipe["name"]}, '); groups = {}
+        for o in objects:
+            old = o.override_library.reference.name; mine = [start + a['name'] for a in recipe['assemblies'] if old == start + a['name'] or old.startswith(start + a['name'] + ', ')]; own = max(mine, key=len, default=None)
+            if own and own not in groups: groups[own] = bpy.data.collections.new(renamed(own, recipe['name'], called)); top.children.link(groups[own])
+            (groups[own] if own else top).objects.link(o)
+        return top
+
     def put_assembly(self, scene, p):
-        safe(p['from']); called = renamed(self.r.get('prefix', f'{self.name}, ') + p['name'], self.name, self.called) if self.inside else self.r.get('prefix', f'{self.name}, ') + p['name']; holder = self.places[p['on']] if 'on' in p else self.root
+        safe(p['from']); called = renamed(self.r.get('prefix', f'{self.name}, ') + p['name'], self.name, self.called) if self.inside else self.r.get('prefix', f'{self.name}, ') + p['name']; holder = self.holder(p)
         file = recipes.child(p['from'], self.library, BESIDE)   # in its own repository, or beside this recipe
         if not file: stop(f'missing the recipe {p["from"]}.json')
         recipe = recipes.load(file, self.library, [(p['name'], self.level, self.swap)]); lost = set(p.get('settings', {})) - {c['name'] for c in recipe.get('controls', [])}
         if lost: stop(f'{p["name"]} sets {sorted(lost)}, which {recipe["name"]} does not have')
         if self.level:   # fixed shapes, straight from its recipe
-            a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called, p.get('pose')).build(scene); a.path, a.entry = p['from'], p; self.parts_of.append(a); a.root.parent = holder; self.place_it(a.root, p); return
-        first = self.load(p['from'], 'collections', recipe['name']); view = bpy.context.view_layer; had = set(bpy.data.collections); scene.collection.children.link(first); first.override_hierarchy_create(scene, view, do_fully_editable=True)
+            a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called, p.get('pose')).build(scene); a.path, a.entry = p['from'], p; self.parts_of.append(a); self.theirs[p['name']] = a.places.__getitem__; a.root.parent = holder; self.place_it(a.root, p); return
+        first = self.load(p['from'], 'collections', recipe['name']); view = bpy.context.view_layer; had = set(bpy.data.collections); were = set(bpy.data.objects); scene.collection.children.link(first); first.override_hierarchy_create(scene, view, do_fully_editable=True)
         new = next(c for c in bpy.data.collections if c not in had and c.override_library and c.override_library.reference == first)
         for up in [scene.collection, *(c for c in bpy.data.collections if not c.library)]: [up.children.unlink(c) for c in list(up.children) if c in (first, new)]
+        if recipe.get('assemblies'): new = self.gather(recipe, called, new, had, [o for o in bpy.data.objects if o not in were and not o.library and o.override_library])
         self.top.children.link(new); new.name = called; objects = {o.override_library.reference: o for o in new.all_objects}; [setattr(o, 'name', renamed(old.name, recipe['name'], called)) for old, o in objects.items()]
+        self.theirs[p['name']] = lambda n: next(o for old, o in objects.items() if old.name == recipe.get('prefix', f'{recipe["name"]}, ') + n)
         root = next(o for old, o in objects.items() if not old.parent and 'Shown' in old.keys()); root.parent = holder; self.place_it(root, p)
-        if p.get('pose'): view.update()   # a linked rig has no pose until then
-        for g in recipe.get('rigs', []):
-            if g['name'] in p.get('pose', {}): self.take(next(o for old, o in objects.items() if old.name == recipe.get('prefix', f'{recipe["name"]}, ') + g['name']), g, p['pose'][g['name']])
         for k, v in p.get('settings', {}).items():
             root[k] = self.number(v)
             if is_formula(v): self.drive(root, f'["{k}"]', -1, v[1:])
-        shown = p.get('show', 1); self.drive(root, '["Shown"]', -1, 'VIS' if shown == 1 else f'({shown[1:] if is_formula(shown) else shown})*VIS')
+        root.update_tag()
+        if p.get('pose'): view.update()   # a linked rig has no pose until then
+        for g in recipe.get('rigs', []):
+            if g['name'] in p.get('pose', {}): self.take(next(o for old, o in objects.items() if old.name == recipe.get('prefix', f'{recipe["name"]}, ') + g['name']), g, p['pose'][g['name']])
+        shown = self.showing(p); self.drive(root, '["Shown"]', -1, 'VIS' if shown == 1 else f'({shown[1:] if is_formula(shown) else shown})*VIS')
 
     def build(self, scene):
         r = self.r; self.top = self.collection(self.called if self.inside else self.title, self.inside.top if self.inside else scene.collection); self.root = self.empty(self.called, self.top, r.get('size', .1))
         out = {c['name'] for c in r.get('collections', []) if c.get('loose')} if self.inside else set()   # loose things, such as a key, are left out when this is part of something else
-        todo = [p for p in r.get('pieces', []) if (self.live or self.number(p.get('show', 1))) and p.get('collection') not in out]
+        todo = [p for p in r.get('pieces', []) if (self.live or self.number(self.showing(p))) and p.get('collection') not in out]
         if self.live:
             for c in [*self.controls, {'name': 'Shown', 'default': 1, 'min': 0, 'max': 1, 'about': '0 hides all of it'}]:
                 n = c['name']; self.root[n] = c['default']; self.root.id_properties_ui(n).update(min=c['min'], max=c['max'], soft_min=c['min'], soft_max=c['max'], default=c['default'], description='. '.join(q for q in (c.get('group'), c.get('about'), words(c)) if q), **({'subtype': UNITS[c.get('unit')]} if isinstance(c['default'], float) else {}))
@@ -310,13 +370,13 @@ class Assembly:
             if 'from' in c: o = self.load(c['from'], 'objects', n); self.curves[n] = o; continue
             o = self.curves[n] = bpy.data.objects.new(n, self.line(n, c)); self.top.objects.link(o); o.parent = self.root; o.hide_render = True; o.hide_set(True)
         for p in r.get('places', []):   # empties that carry pieces which move together
-            o = self.places[p['name']] = self.empty(self.named(p), self.top, .05); o.parent = self.places[p['on']] if 'on' in p else self.root; self.place_it(o, p)
+            o = self.places[p['name']] = self.empty(self.named(p), self.top, .05); o.parent = self.places[p['on']] if 'on' in p else self.root; self.place_it(o, {k: v for k, v in p.items() if k != 'at'} if 'follows' in p else p)
         for g in r.get('rigs', []): self.rig(g)
         for p in r.get('assemblies', []):
-            if self.live or self.number(p.get('show', 1)): self.put_assembly(scene, p)
+            if self.live or self.number(self.showing(p)): self.put_assembly(scene, p)
         for p in todo:
             n = self.named(p); o = self.pieces[p['name']] = bpy.data.objects.new(n, bpy.data.hair_curves.new(n) if p.get('start') == 'hair' else self.line(n, p['path']) if 'path' in p else self.load(p['mesh']['from'], 'objects', p['mesh']['object']).data if 'mesh' in p else bpy.data.meshes.new(n)); (self.cols[p['collection']] if 'collection' in p else self.top).objects.link(o)
-            if p.get('collection') not in loose: o.parent = self.places[p['on']] if 'on' in p else self.root
+            if p.get('collection') not in loose: o.parent = self.holder(p)
             self.place_it(o, p)
         for p in todo:
             o = self.pieces[p['name']]; self.modifier(o, p['part'], p.get('settings', {}), p.get('materials'))
@@ -333,11 +393,13 @@ class Assembly:
                 if self.live and is_formula(q.get('show')): [self.drive(o, f'modifiers["{md.name}"].{a}', -1, q['show'][1:]) for a in ('show_viewport', 'show_render')]
             if p.get('cutter') or p.get('helper'): o.hide_render = True; o.display_type = 'WIRE'; o.hide_set(True)
             elif self.live and p.get('collection') not in loose:
-                shown = p.get('show', 1); f = '1-VIS' if shown == 1 else f'1-({shown[1:] if is_formula(shown) else shown})*VIS'; [self.drive(o, a, -1, f) for a in ('hide_render', 'hide_viewport')]
+                shown = self.showing(p); f = '1-VIS' if shown == 1 else f'1-({shown[1:] if is_formula(shown) else shown})*VIS'; [self.drive(o, a, -1, f) for a in ('hide_render', 'hide_viewport')]
         for g in r.get('rigs', []):
             self.bones(g)
             if self.live: self.drive(self.rigs[g['name']], 'hide_viewport', -1, '1-VIS')
         for o in self.still.values(): o.hide_viewport = True
+        for p in r.get('places', []):
+            if 'follows' in p: self.follow(p)
         for p in todo:
             if p.get('helper') or p.get('cutter'): self.pieces[p['name']].hide_viewport = True   # hide_set isn't kept where this is linked
         for o in self.curves.values():
@@ -374,6 +436,7 @@ class Assembly:
 
     def freeze(self):
         seen = self.inside.fixed if self.inside else self.fixed; me_too = json.dumps([getattr(self, 'path', ''), self.known, self.pose], sort_keys=True); twin = seen.get(me_too); mine = {}   # the same assembly with the same settings has the same shapes
+        self.settle()
         for a in self.parts_of: a.fixed = seen; a.freeze()
         made, swaps, halves = {}, [], []
         for p in [p for p in self.r.get('pieces', []) if p['name'] in self.pieces and not p.get('cutter') and not p.get('helper')]:
@@ -412,7 +475,7 @@ class Assembly:
                 k = seen[c['as'], v] = {**self.known, **({} if v is None else {c['as']: v})}
                 for n, f in self.r.get('worked_out', {}).items(): k[n] = work_out(f[1:], k) if is_formula(f) else f
             return seen[c['as'], v]
-        things = [(p, self.places[p['name']]) for p in self.r.get('places', []) if self.places[p['name']].children] + [(p, self.pieces[p['name']]) for p in self.r.get('pieces', []) if p['name'] in self.pieces and not p.get('cutter') and not p.get('helper')] + [(a.entry, a.root) for a in self.parts_of]
+        things = [(p, self.places[p['name']]) for p in self.r.get('places', []) if self.places[p['name']].children and 'follows' not in p] + [(p, self.pieces[p['name']]) for p in self.r.get('pieces', []) if p['name'] in self.pieces and not p.get('cutter') and not p.get('helper')] + [(a.entry, a.root) for a in self.parts_of]
         for p, o in things:
             got = {c['name']: {'of': self.called if self.inside else self.title, **t} for c in marked for t in [recipes.travel(p, c, lambda v, c=c: known(v, c))] if t}
             if got: o['motion'] = got

@@ -266,6 +266,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.11.0:** a place can go with a bone (`follows`), and a piece or an assembly can go on a place in another assembly, so a figure can hold things. A pose can fit something of a size (`sizes`), or be written as angles. Fixes a fault: an adjustable assembly couldn't be used inside another if it held assemblies of its own. Every recipe made before this builds as it did. Older versions refuse recipes that use it
 - **1.10.0:** a rig can have a `shift`, which moves a skeleton by something worked out from its own pose, such as how far the floor is. Fixes a fault in 1.9.0: a recipe couldn't change the settings of an assembly that uses `extends`
 - **1.9.0:** a recipe can build on another with `extends`, and hold only what's different. Every recipe made before this builds as it did. Older versions refuse recipes that use it
 - **1.8.0:** recipes can have `rigs`: skeletons with joint limits and named poses, all as data. Pieces can be a `helper`, which works something out and is never seen. `describe` lists each rig and its poses. Cutters and guide lines no longer show in files that link to an assembly, once it's compiled again. Everything that worked before still builds the same

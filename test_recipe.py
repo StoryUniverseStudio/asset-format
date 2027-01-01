@@ -147,6 +147,26 @@ class Recipes(unittest.TestCase):
         self.assertEqual(faults(r), [])
         for change, words in ((lambda r: r['pieces'][1]['settings'].update(Rig={'rig': 'rig'}), 'each would wait for the other'), (lambda r: r['rigs'][0]['shift'].update(piece='x'), 'no piece called x'), (lambda r: r['rigs'][0].pop('shift'), 'there is no unshifted called rig'), (lambda r: r['rigs'][0]['shift'].pop('bone'), 'bone')):
             q = copy.deepcopy(r); change(q); got = faults(q); self.assertTrue(any(words in g for g in got), (words, got))
+    def test_follows(self):   # a place that goes with a bone
+        r = copy.deepcopy(GOOD); r['parts']['Bones'] = 'board/Bones'; r['rigs'] = [{'name': 'rig', 'from': 'board/Bones', 'object': 'Bones'}]; r['pieces'].append({'name': 'body', 'part': 'Bones', 'settings': {'Rig': {'rig': 'rig'}}}); r['places'] = [*r.get('places', []), {'name': 'grip', 'follows': {'rig': 'rig', 'bone': 'hand', 'to': 'finger'}, 'at': [0, '=W', .4]}]
+        self.assertEqual(faults(r), [])
+        for change, words in ((lambda r: r['places'][-1]['follows'].update(rig='x'), 'no rig called x'), (lambda r: r['places'][-1].update(on=r['places'][0]['name']), 'cannot be on a place too'), (lambda r: r['rigs'][0].update(on='grip'), 'which follows a bone'), (lambda r: r['places'][-1]['follows'].pop('bone'), 'bone')):
+            q = copy.deepcopy(r); change(q); got = faults(q); self.assertTrue(any(words in g for g in got), (words, got))
+    def test_sizes(self):   # a pose that fits something of a size
+        r = copy.deepcopy(GOOD); r['parts']['Bones'] = 'board/Bones'; r['pieces'].append({'name': 'body', 'part': 'Bones', 'settings': {'Rig': {'rig': 'rig'}}}); two = {'thin': {'a': [90, 0, 0]}, 'wide': {'a': [30, 0, 0]}}
+        r['rigs'] = [{'name': 'rig', 'from': 'board/Bones', 'object': 'Bones', 'poses': two, 'angles': {'bend': {'bone': 'a', 'axis': 'x'}}, 'sizes': {'hold': {'from': 'a', 'to': 'b', 'poses': {'thin': .1, 'wide': .9}}}}]; r['ready_made'] = [{'name': 'Held', 'pose': {'rig': ['thin', {'pose': 'hold', 'size': .03}, {'a': [1, 2, 3]}]}}]
+        r['places'] = [*r.get('places', []), {'name': 'grip', 'follows': {'rig': 'rig', 'bone': 'a', 'from': 'b', 'to': 'b'}, 'at': [0, '=.1+bend*W', '=min(90,bend)']}]; self.assertEqual(faults(r), [])
+        for change, words in ((lambda r: r['ready_made'][0]['pose']['rig'].append({'pose': 'grab', 'size': .03}), 'no sizes for grab'), (lambda r: r['ready_made'][0]['pose']['rig'].append({'pose': 'hold', 'size': 0}), 'size in metres'), (lambda r: r['ready_made'][0]['pose']['rig'].append({'pose': 'hold'}), 'size in metres'), (lambda r: r['ready_made'][0]['pose']['rig'].append({'a': [1, 2]}), 'three angles'),
+                (lambda r: r['rigs'][0]['sizes']['hold']['poses'].update(other=.5), 'no pose called other'), (lambda r: r['rigs'][0]['sizes']['hold']['poses'].update(wide=.1), 'its own size'), (lambda r: two['wide'].update(c=[0, 0, 0]), 'same bones'), (lambda r: r['pieces'][0].update(at=['=bend', 0, 0]), 'uses bend')):
+            q = copy.deepcopy(r); two = q['rigs'][0]['poses']; change(q); got = faults(q); self.assertTrue(any(words in g for g in got), (words, got))
+    def test_on_another(self):   # something held by an assembly
+        with tempfile.TemporaryDirectory() as d:
+            f, top = self.on(d, {}); (top / 'r').mkdir(); g = top / 'r/Room.json'; there = GOOD['places'][0]['name']
+            def got(on, first='x', pose=None):
+                g.write_text(json.dumps({'recipe': 1, 'name': 'Room', 'uses': {'a': 'github:someone/a'}, 'assemblies': [{'name': first, 'from': 'a/A', **({'pose': pose} if pose else {})}, {'name': 'y', 'from': 'a/A', 'on': on}]})); return faults(whole(g, top), top, g.parent)
+            self.assertEqual(got({'assembly': 'x', 'place': there}), [])
+            for on, words in (({'assembly': 'x', 'place': 'nowhere'}, 'x has no place called nowhere'), ({'assembly': 'z', 'place': there}, 'no assembly called z'), ({'assembly': 'y', 'place': there}, 'has to come first'), ({'assembly': 'x'}, 'on should be')):
+                self.assertTrue(any(words in q for q in got(on)), (words, got(on)))
     def test_extends_twice(self):
         with tempfile.TemporaryDirectory() as d:
             f, top = self.on(d, {'pieces': [{'name': 'foot', 'part': 'Board'}]}); (top / 'c').mkdir(); g = top / 'c/C.json'; g.write_text(json.dumps({'recipe': 1, 'name': 'C', 'extends': 'a/A', 'uses': {'a': 'github:someone/a'}, 'change': {'pieces': {'top': {'show': 0}, 'foot': {'show': 0}}}}))

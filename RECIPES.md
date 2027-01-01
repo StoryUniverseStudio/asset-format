@@ -215,9 +215,25 @@ The skeleton only supplies angles. **The bending is done by a part,** added as t
 
 Fit things to the unbent body, not the bent one, and bend each of them once. Teeth fitted to a body that is already bent would be moved twice.
 
-**Using poses:** in the adjustable file, each pose is in the Asset Browser. A ready-made version or an assembly inside this one names the poses it takes, for each rig: `"pose": {"rig": ["Sitting", "Left fist"]}`. Later ones are added on top, and replace the angles of the bones they share. Poses can be changed by hand afterwards. A control can't pick a pose yet.
+**Using poses:** in the adjustable file, each pose is in the Asset Browser. A ready-made version or an assembly inside this one names the poses it takes, for each rig: `"pose": {"rig": ["Sitting", "Left fist"]}`. Later ones are added on top, and replace the angles of the bones they share. Poses can be changed by hand afterwards. A control can't pick a pose yet. From 1.11.0 a pose can also be written as angles for some bones, in degrees: `"pose": {"rig": ["Standing", "Right grip", {"forearm.R": [7, 0, 0]}]}`.
 
 Ready-made versions are already posed. They have no skeleton, and `motion_lost` names the rig.
+
+**Poses that fit a size:** new in 1.11.0. `sizes` puts some poses in order of what they fit, such as grips from thin to wide:
+
+```json
+"sizes": {"Right grip": {"from": "hand.R", "to": "middle 1.R", "poses": {"Right thin grip": 0.11, "Right grip": 0.427, "Right can grip": 0.9}}}
+```
+
+Each number is a share of the distance between where the two bones start. Asking for `{"pose": "Right grip", "size": 0.024}`, in metres, measures the body and takes a pose between the two nearest. A size outside the range is refused. It's worked out when the file is built, so build again after changing the age or height.
+
+**Places that go with a bone:** new in 1.11.0. A place with `follows` moves with a bone, so a figure can offer a place in each hand:
+
+```json
+{"name": "right grip", "follows": {"rig": "rig", "bone": "hand.R", "from": "middle 1.R", "to": "middle 1.R"}, "at": [0, -0.28, "=0.7-0.004*bend_R"]}
+```
+
+`at` counts from the start of the bone, along its own axes. With `from`, it counts from the start of that bone instead. Its formulas can use the rig's `angles`, so a place can move out as a hand opens. With `to`, it's in shares of the distance between where the two bones start, so it grows with the body. Without `to`, it's in metres. A ready-made version keeps the place where the pose put it.
 
 ### An assembly inside an assembly
 
@@ -226,6 +242,17 @@ Ready-made versions are already posed. They have no skeleton, and `motion_lost` 
 ```
 
 It's linked, and all of its controls can still be reached. `settings`, `show`, `on` and the position work as they do for a piece.
+
+**A scene inside a scene:** from 1.11.0, an assembly can hold assemblies that hold others, to any depth. Before that, only ready-made versions could. Changes to an inner asset's pieces arrive when the outer file is opened. If pieces were added or removed, build the outer file again.
+
+**Holding things:** new in 1.11.0. A piece or an assembly can go on a place in another assembly, which has to come first:
+
+```json
+{"name": "woman", "from": "human-figure/Human figure", "pose": {"rig": ["Standing", {"pose": "Right grip", "size": 0.024}, "Right holding out"]}},
+{"name": "candlestick", "from": "candlestick/Candlestick", "on": {"assembly": "woman", "place": "right grip"}, "at": [0, 0, -0.078]}
+```
+
+It moves with that place, and is hidden when that assembly is. `at` says which part of the object is held: here, 78 mm above its foot.
 
 ### Building on another recipe
 
