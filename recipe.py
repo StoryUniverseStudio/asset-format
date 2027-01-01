@@ -172,9 +172,10 @@ def source(ref):
     """The reference and the digest in one entry of `uses`."""
     return (ref.get('from'), ref.get('digest')) if isinstance(ref, dict) else (ref, None)
 
-def folders(r):
-    """Every folder a written-out recipe takes something from."""
-    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *r.get('materials', {}).values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *r.get('rigs', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c), *([r['extends']] if 'extends' in r else [])]}
+def folders(r, chosen=None):
+    """Every folder a written-out recipe takes something from. `chosen` leaves out materials that only other versions use."""
+    mats = r.get('materials', {}); mats = mats if chosen is None else {m: mats[m] for _, _, swap in chosen for m in used_materials(r, swap) if m in mats}
+    return {w.split('/')[0] for w in [*r.get('parts', {}).values(), *mats.values(), *(c['from'] for c in [*r.get('curves', {}).values(), *r.get('read', {}).values(), *r.get('assemblies', []), *r.get('rigs', []), *(p['mesh'] for p in r.get('pieces', []) if 'mesh' in p)] if 'from' in c), *([r['extends']] if 'extends' in r else [])]}
 
 def source_faults(r, own=None):
     """What's wrong with `uses`. `own` is the folder the recipe is in, which never has to be listed."""
@@ -200,7 +201,7 @@ def child(where, library, beside):   # the recipe of an assembly used inside ano
         if f.is_file(): return f
 
 def faults(recipe, library=None, beside=None, chosen=None):
-    """Everything wrong with a recipe that can be seen without Blender. `chosen` limits the check for missing material files to those versions, as `targets` lists them."""
+    """Everything wrong with a recipe that can be seen without Blender. `chosen` limits the checks for missing folders and material files to what those versions use, as `targets` lists them."""
     from asset_tool import problems
     schema = json.loads((Path(__file__).resolve().parent / 'recipe.schema.json').read_text(encoding='utf-8')); out = []
     if not isinstance(recipe, dict): return ['a recipe should be an object']
@@ -217,7 +218,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
     out = problems(r, schema, 'recipe')   # after the repeats are written out, because braces can stand for numbers
     if out: return out
     own = Path(beside).resolve().name if beside else None; out += source_faults(r, own)
-    if library: out += [f'there is no folder called {n}. It comes from {source(ref)[0]}' for n, ref in r.get('uses', {}).items() if n != own and not (Path(library) / n).is_dir()]
+    if library: out += [f'there is no folder called {n}. It comes from {source(ref)[0]}' for n, ref in r.get('uses', {}).items() if n != own and (chosen is None or n in folders(r, chosen)) and not (Path(library) / n).is_dir()]
     bad = out.append; controls = r.get('controls', []); known = {}; low = {}; high = {}
     for n in [r['name'], *(q['name'] for q in r.get('ready_made', []))]:
         if n.startswith('.') or re.search(r'[/\\:*?"<>|\x00-\x1f]', n): bad(f'{n!r} cannot be used as a file name')

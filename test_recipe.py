@@ -38,6 +38,14 @@ class Recipes(unittest.TestCase):
             self.assertEqual(check('Shelf:Standard'), []); self.assertTrue(check('Shelf:Background')); self.assertTrue(check('adjustable')); self.assertTrue(faults(GOOD, d, d)); self.assertEqual(material_file(d, 'oak/Oak', 'Standard').name, 'Oak - 4K.blend')
             (Path(d) / 'oak/Oak.blend').touch(); self.assertEqual(faults(GOOD, d, d), []); self.assertEqual(material_file(d, 'oak/Oak', 'Background').name, 'Oak.blend')
         with self.assertRaises(Wrong): pick(GOOD, ['Shelf:Best'])
+    def test_only_the_chosen_folders(self):
+        r = copy.deepcopy(GOOD); r['uses'] = {n: f'github:someone/{n}' for n in ('board', 'oak', 'pine')}; r['materials']['Pine'] = 'pine/Pine'; r['ready_made'].append({'name': 'Pine shelf', 'swap_materials': {'Oak': 'Pine'}})
+        with tempfile.TemporaryDirectory() as d:
+            check = lambda *only: faults(r, d, d, pick(r, only) if only else None)
+            for f in ('board/Board.blend', 'oak/Oak.blend'): (Path(d) / f).parent.mkdir(exist_ok=True); (Path(d) / f).touch()
+            self.assertEqual(check('adjustable'), []); self.assertEqual(check('Shelf:Hero'), [])
+            for lost in (check('Pine shelf:Hero'), check('adjustable', 'Pine shelf:Hero'), check()): self.assertTrue(any('no folder called pine' in w for w in lost), lost)
+            (Path(d) / 'pine').mkdir(); (Path(d) / 'pine/Pine.blend').touch(); (Path(d) / 'oak/Oak.blend').unlink(); (Path(d) / 'oak').rmdir(); self.assertEqual(check('Pine shelf:Hero'), []); self.assertTrue(any('no folder called oak' in w for w in check('adjustable')))
     def test_smooth_line(self):
         line = lambda pts: (lambda r: r['pieces'][0].update(path={'points': pts, 'smooth': True}))
         r = copy.deepcopy(GOOD); line([[0, 0, i] for i in range(4)])(r); self.assertEqual(faults(r), [])
