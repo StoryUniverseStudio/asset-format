@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.14.0'   # the same as the asset-format release it comes in
+VERSION = '1.14.1'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -332,13 +332,27 @@ class Assembly:
             for b in turns: o.pose.bones[b].rotation_euler = (0, 0, 0)
 
     # -- an assembly inside this one
-    def gather(self, recipe, called, new, had, objects):   # Blender forgets what is in the collections of a linked assembly that has assemblies of its own. The linked objects are all there, so they get ordinary collections
+    def gather(self, recipe, called, first, had, objects):   # a linked assembly with assemblies of its own gets ordinary collections, the same as the linked ones and holding its own objects. Blender would leave them linked, and then copy everything in them for each piece that uses one, every time the file is opened
         for c in [c for c in bpy.data.collections if c not in had and not c.library]: bpy.data.collections.remove(c)
-        top = bpy.data.collections.new(called); start = recipe.get('prefix', f'{recipe["name"]}, '); groups = {}
+        mine = {o.override_library.reference: o for o in objects}; made = {}; owner = lambda c: c.override_library and (c.override_library.hierarchy_root or c).name
+        owners = sorted({owner(c) for c in first.children_recursive if c.override_library}, key=len, reverse=True); begun = {}
+        for old, o in mine.items():   # a linked collection can still list the objects it was first made from. Which assembly it's in tells two of the same thing apart
+            if old.override_library: begun[next((n for n in owners if old.name == n or old.name.startswith(n + ', ')), None), old.override_library.reference] = o
+        def own(c, o): return mine.get(o) or begun.get((owner(c), o))
+        def copy(old):
+            if old in made: return made[old]
+            new = made[old] = bpy.data.collections.new(renamed(old.name, recipe['name'], called)); new.hide_viewport, new.hide_render, new.color_tag = old.hide_viewport, old.hide_render, old.color_tag
+            [new.objects.link(own(old, o)) for o in old.objects if own(old, o)]; [new.children.link(copy(c)) for c in old.children]; return new
+        top = copy(first); [top.objects.link(o) for o in set(mine.values()) - set(top.all_objects)]
         for o in objects:
-            old = o.override_library.reference.name; mine = [start + a['name'] for a in recipe['assemblies'] if old == start + a['name'] or old.startswith(start + a['name'] + ', ')]; own = max(mine, key=len, default=None)
-            if own and own not in groups: groups[own] = bpy.data.collections.new(renamed(own, recipe['name'], called)); top.children.link(groups[own])
-            (groups[own] if own else top).objects.link(o)
+            for md in o.modifiers:
+                if md.type != 'NODES' or not md.node_group: continue
+                for s in md.node_group.interface.items_tree:
+                    if s.item_type != 'SOCKET' or s.in_out != 'INPUT' or s.socket_type not in ('NodeSocketCollection', 'NodeSocketObject'): continue
+                    q = getattr(md.properties.inputs, s.identifier); was = getattr(o.override_library.reference.modifiers[md.name].properties.inputs, s.identifier).value   # asked of the linked piece, because this one's own can be lost by now
+                    if not was: continue
+                    if s.socket_type == 'NodeSocketObject': q.value = mine.get(was, was)
+                    elif any(own(c, x) for c in [was, *was.children_recursive] for x in c.objects): q.value = copy(was)
         return top
 
     def meet(self, p, recipe, root, rig, place, piece):   # puts an assembly by a place of its own, and poses it until its places are as high as they should be. Worked out once, when it's built
@@ -517,7 +531,7 @@ class Assembly:
         first = self.load(p['from'], 'collections', recipe['name']); view = bpy.context.view_layer; had = set(bpy.data.collections); were = set(bpy.data.objects); lies = self.lying(first, recipe); scene.collection.children.link(first); first.override_hierarchy_create(scene, view, do_fully_editable=True)
         new = next(c for c in bpy.data.collections if c not in had and c.override_library and c.override_library.reference == first)
         for up in [scene.collection, *(c for c in bpy.data.collections if not c.library)]: [up.children.unlink(c) for c in list(up.children) if c in (first, new)]
-        if recipe.get('assemblies'): new = self.gather(recipe, called, new, had, [o for o in bpy.data.objects if o not in were and not o.library and o.override_library])
+        if recipe.get('assemblies'): new = self.gather(recipe, called, first, had, [o for o in bpy.data.objects if o not in were and not o.library and o.override_library])
         self.top.children.link(new); new.name = called; objects = {o.override_library.reference: o for o in new.all_objects}; [setattr(o, 'name', renamed(old.name, recipe['name'], called)) for old, o in objects.items()]
         for old, name, sid, on in lies:   # back onto the same things, which are this assembly's own now
             on = [renamed(n, recipe['name'], called) for n in on]; here = {c.name: c for c in bpy.data.collections if not c.library}   # by name, because Blender forgets what is in them

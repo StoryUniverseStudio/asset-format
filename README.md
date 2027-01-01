@@ -266,6 +266,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.14.1:** fixes adjustable scenes inside scenes inside scenes. When opened, pieces that use a collection, such as a strongbox and its nails, could move out of place and leave hidden copies in the file. Build the inner scene again first, then the outer one. Nothing else changes
 - **1.14.0:** a chair can find its own place at a desk (`up_to`, `clears`), and hair can lie on the desk someone uses (`rests`). Hands that `reach` for a desk now find the top itself, so it may slope. Scenes from before this move by 0.2 mm at most where a hand was already on the desk. Older versions refuse recipes that use the new entries
 - **1.13.0:** a figure can look at something (`look`): an object, a place, a point or another person. Its own recipe says how its eyes, neck and head share the turn (`looks`). Every recipe made before this builds as it did. Older versions refuse recipes that use it
 - **1.12.0:** an assembly can be put down by a place of its own (`by`), and a pose can go as far as it takes to get there (`reach`), so a figure can sit on a chair and write at a desk. `sizes` can name a pose for anything higher (`above`), and what should come to rest on the body, such as hands on a lap (`settle`). A place can keep another clear of something, such as calves in front of a seat (`keeps`). Every recipe made before this builds as it did. Older versions refuse recipes that use it
