@@ -309,7 +309,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
             for q in r.get('rigs', []):   # the bones would wait for themselves
                 if q.get('on') == p['name']: bad(f'{q["name"]} is on {p["name"]}, which follows a bone')
     for n, c in curves.items(): file(c['from'], n) if 'from' in c else line(c, n)
-    inners = {}
+    inners = {}; sight = {}
     def poses(want, has, at, own=None):   # `has` is the rigs of the recipe being posed, and `own` its places
         for n, names in want.items():
             if n not in has: bad(f'{at}: there is no rig called {n}')
@@ -353,6 +353,12 @@ def faults(recipe, library=None, beside=None, chosen=None):
             if 'above' in e and e['above'] not in g.get('poses', {}): bad(f'{at}, {n}: there is no pose called {e["above"]}')
             elif 'above' in e: same.append(e['above'])
             if any(set(g['poses'][q]) != set(g['poses'][same[0]]) for q in same): bad(f'{at}, {n}: these poses have to turn the same bones')
+        if 'looks' in g:
+            e = g['looks']; most = {c['name'] for c in controls}
+            for n in e['from']:
+                if n not in pieces: bad(f'{at}, looks: there is no piece called {n}')
+            for n in e['eyes'].values():
+                if n not in most: bad(f'{at}, looks: there is no control called {n}')
         if 'joints' in g and g['joints']['piece'] not in pieces: bad(f'{at}: there is no piece called {g["joints"]["piece"]}')
         if 'shift' in g:
             by = pieces.get(g['shift']['piece'])
@@ -408,11 +414,23 @@ def faults(recipe, library=None, beside=None, chosen=None):
         f = child(p['from'], library, beside) if library else None
         if library and not f: bad(f'{p["name"]}: there is no recipe for {p["from"]}'); continue
         if f:
-            inner = expand(whole(f, library)); inners[p['name']] = [q['name'] for q in inner.get('places', [])]; poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name'], inners[p['name']]); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
+            inner = expand(whole(f, library)); sight[p['name']] = next((g['looks'] for g in inner.get('rigs', []) if 'looks' in g), {}); inners[p['name']] = [q['name'] for q in inner.get('places', [])]; poses(p.get('pose', {}), {g['name']: g for g in inner.get('rigs', [])}, p['name'], inners[p['name']]); theirs = {c['name']: c for c in inner.get('controls', [])}; [bad(f'{p["name"]} sets {k}, which {p["from"]} does not have') for k in p.get('settings', {}) if k not in theirs]
     for p in [*r.get('assemblies', []), *r.get('pieces', [])]:
         on = p.get('on')
         if isinstance(on, dict) and inners.get(on.get('assembly')) is not None and on.get('place') not in inners[on['assembly']]: bad(f'{p["name"]}: {on["assembly"]} has no place called {on.get("place")}. It has {", ".join(inners[on["assembly"]]) or "none"}')
         if isinstance(on, dict) and 'by' in on and inners.get(p['name']) is not None and on['by'] not in inners[p['name']]: bad(f'{p["name"]} has no place of its own called {on["by"]}')
+    for p in r.get('assemblies', []):
+        if 'look' not in p: continue
+        t, at = p['look'], p['name']; held = [q['name'] for q in r.get('pieces', [])]
+        if sorted(set(t) - {'at', 'place'}) not in (['assembly'], ['piece'], ['point']) or 'place' in t and 'assembly' not in t or 'at' in t and ('point' in t or 'assembly' in t and 'place' not in t): bad(f'{at}: look needs one of: an assembly, with or without a place in it, a piece, or a point'); continue
+        for k in ('at', 'point'):
+            if k in t and not (isinstance(t[k], list) and len(t[k]) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in t[k])): bad(f'{at}: look, {k} needs three numbers')
+        if 'piece' in t and t['piece'] not in held: bad(f'{at} looks at {t["piece"]}, which is not a piece here')
+        if 'assembly' in t and t['assembly'] not in inners: bad(f'{at} looks at {t["assembly"]}, which is not an assembly here')
+        elif 'place' in t and inners[t['assembly']] is not None and t['place'] not in inners[t['assembly']]: bad(f'{at} looks at {t["place"]}, which {t["assembly"]} does not have')
+        if 'assembly' in t and 'place' not in t and (t['assembly'] == at or sight.get(t['assembly']) == {}): bad(f'{at} looks at {t["assembly"]}, which has no eyes of its own. Name a place in it')
+        if sight.get(at) == {}: bad(f'{at} has nothing to look with')
+        for k in set((sight.get(at) or {}).get('eyes', {}).values()) & set(p.get('settings', {})): bad(f'{at} has look, which sets {k}, so settings cannot set it too')
     for q in r.get('ready_made', []):
         mine = {c['name']: c for c in controls}; poses(q.get('pose', {}), rigs, q['name'])
         for k, v in q.get('settings', {}).items():

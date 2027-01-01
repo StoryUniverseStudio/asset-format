@@ -280,6 +280,24 @@ Two things are set once, in the figure's own recipe, and then work on every chai
 - `settle` turns some bones a little more, until a place rests on a piece of the same figure. `turn` is the furthest it may go, in degrees, either way. `with` can be a list, and then the lowest one counts. Steps are taken in order, so a hand can come down, roll if the thumb has sunk in, and come down again. `"lift": true` is for that roll: it only acts on something below the surface. It measures the real surface. It only works with `reach`.
 - `keeps` moves the figure forward until its own place, `calf`, is clear of the other one, `seat front`. Someone with short legs then sits further forward. It does nothing if the chair has no such place.
 
+**Looking at things:** new in 1.13.0. `look` turns a figure's eyes, neck and head to what it names:
+
+```json
+{"name": "woman", "from": "human-figure/Human figure", "look": {"assembly": "man"}},
+{"name": "man", "from": "human-figure/Human figure", "at": [0.3, -1.1, 0], "turn": [0, 0, 3.141593], "look": {"assembly": "woman"}}
+```
+
+| `look` | What it looks at |
+| --- | --- |
+| `{"assembly": "man"}` | Another figure's eyes |
+| `{"assembly": "woman", "place": "right pen grip", "at": [-0.033, 0, 0]}` | A place in an assembly, here the tip of her own pencil. `at` is optional |
+| `{"piece": "candle", "at": [0, 0, 0.2]}` | A piece of this recipe |
+| `{"point": [1, -2, 1.5]}` | A point in this recipe |
+
+It's done last, on top of any pose, and worked out when the file is built. Two figures can look at each other. If something is too far round, the figure turns as far as it can, and the build says how much is missing.
+
+A figure's own rig says how, with `looks`: which pieces are its eyes, which controls turn them, how much of a turn they do, and the furthest each bone turns. [Human figure](https://github.com/StoryUniverseStudio/human-figure) has an example.
+
 ### Building on another recipe
 
 New in 1.9.0. When one assembly is another one with something added, such as a person with a skeleton, don't repeat the first recipe. Build on it, and write down only what's different.

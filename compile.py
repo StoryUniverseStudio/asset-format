@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import recipe as recipes
 from recipe import CALLS, Wrong, inside, is_formula, names_in, work_out
 
-VERSION = '1.12.0'   # the same as the asset-format release it comes in
+VERSION = '1.13.0'   # the same as the asset-format release it comes in
 LEVELS = {'Hero': 1, 'Standard': 2, 'Background': 3}
 UNITS = {'m': 'DISTANCE', 'rad': 'ANGLE', 'share': 'FACTOR', None: 'NONE'}
 
@@ -59,7 +59,7 @@ class Assembly:
         self.loaded = inside.loaded if inside else {}; self.fixed_numbers = {k: self.stored(k, v) for k, v in recipe.get('read', {}).items()}; self.known |= self.fixed_numbers
         for k, v in recipe.get('worked_out', {}).items(): self.known[k] = self.number(v)
         self.all_tries = self.tries()
-        self.pieces = {}; self.rigs = {}; self.still = {}; self.theirs = {}; self.roots = {}; self.has = {}; self.starts = {}; self.pose = pose or {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
+        self.pieces = {}; self.rigs = {}; self.still = {}; self.theirs = {}; self.roots = {}; self.has = {}; self.within = {}; self.again = []; self.starts = {}; self.pose = pose or {}; self.places = {}; self.cols = {}; self.curves = {}; self.recipes = {}
 
     # -- values
     def tries(self):   # the numbers a formula could see: as it is now, all controls at one end, and each whole-number control at every step
@@ -94,7 +94,15 @@ class Assembly:
         x = self.number(v); at = getattr(owner, path)
         if index >= 0: at[index] = x
         else: setattr(owner, path, x)
+        if self.level and is_formula(v): self.again.append([v, x, lambda y: at.__setitem__(index, y) if index >= 0 else setattr(owner, path, y)])
         if self.live and is_formula(v): self.drive(owner, path, index, v[1:])
+
+    def retune(self, settings):   # gives a ready-made version other settings before its shapes are fixed
+        mine = {c['name']: c['as'] for c in self.controls}; self.known |= {mine[k]: v for k, v in settings.items()}
+        for k, v in self.r.get('worked_out', {}).items(): self.known[k] = self.number(v)
+        for e in self.again:
+            x = self.number(e[0])
+            if x != e[1]: e[2](x); e[1] = x
 
     # -- things from other files
     def load(self, where, kind, name):
@@ -166,9 +174,11 @@ class Assembly:
             elif isinstance(v, dict): q.value = self.thing(v)
             elif isinstance(v, list): q.value = self.number(v); [self.drive(o, f'modifiers["{md.name}"].properties.inputs.{s.identifier}.value', i, x[1:]) for i, x in enumerate(v) if self.live and is_formula(x)]
             elif is_formula(v):
-                x = self.number(v)
+                x = self.number(v); fit = {'NodeSocketBool': bool, 'NodeSocketInt': lambda y: int(round(y))}.get(s.socket_type, float)
                 if s.socket_type == 'NodeSocketMenu': q.value = self.menu(q, v, f'{o.name}, {g.name}: {n}')
-                else: q.value = bool(x) if s.socket_type == 'NodeSocketBool' else int(round(x)) if s.socket_type == 'NodeSocketInt' else float(x)
+                else:
+                    q.value = fit(x)
+                    if self.level: self.again.append([v, x, lambda y, q=q, fit=fit, o=o: (setattr(q, 'value', fit(y)), o.update_tag())])
                 if self.live: self.drive(o, f'modifiers["{md.name}"].properties.inputs.{s.identifier}.value', -1, v[1:])
             else: q.value = v
         for s in ids.values():
@@ -390,6 +400,47 @@ class Assembly:
                 last = between(g, steps, best[1]); self.take(o, g, [last]); done[g['name']].append(last); settle(g, o, q)
         land(); return done
 
+    def eyes(self, name):   # the middles of both eyes, and the pieces they belong to
+        recipe, get, *_ = self.within[name]; g = next((g for g in recipe.get('rigs', []) if 'looks' in g), None)
+        if not g: stop(f'{name} has nothing to look with')
+        dg = bpy.context.evaluated_depsgraph_get(); back = self.root.evaluated_get(dg).matrix_world.inverted(); out = []
+        for n in g['looks']['from']:
+            e = get(n).evaluated_get(dg); v = np.empty(len(e.data.vertices) * 3, 'f'); e.data.vertices.foreach_get('co', v); v = v.reshape(-1, 3); out.append(back @ e.matrix_world @ Vector(((v.min(0) + v.max(0)) / 2).tolist()))
+        return g, out
+
+    def look(self):   # turns heads and eyes to what they look at, once everything is in its place
+        view = bpy.context.view_layer; todo = [p for p in self.r.get('assemblies', []) if 'look' in p and p['name'] in self.within]; was = {}
+        def target(t):
+            view.update(); dg = bpy.context.evaluated_depsgraph_get(); at = Vector(t.get('at', (0, 0, 0)))
+            if 'point' in t: return Vector(t['point'])
+            if 'assembly' in t and 'place' not in t: _g, two = self.eyes(t['assembly']); return (two[0] + two[1]) / 2
+            m = self.root.evaluated_get(dg).matrix_world.inverted() @ (self.pieces[t['piece']] if 'piece' in t else self.theirs[t['assembly']](t['place'])).evaluated_get(dg).matrix_world; return m.translation + m.to_3x3().normalized() @ at
+        for turn in range(2 if len(todo) > 1 else 1):   # twice, because turning a head moves its eyes, which someone else may be looking at
+            for p in todo:
+                recipe, get, root, own = self.within[p['name']]; g, _two = self.eyes(p['name']); how = g['looks']; o = get(g['name']); bones = {b for w in how['turn'].values() for b in w}; base = was.setdefault(p['name'], {b: [math.degrees(v) for v in o.pose.bones[b].rotation_euler] for b in bones}); goal = target(p['look'])
+                def turned(left, up):
+                    out = {b: list(v) for b, v in base.items()}
+                    for way, k in (('left' if left > 0 else 'right', abs(left)), ('up' if up > 0 else 'down', abs(up))):
+                        for b, t in how['turn'][way].items(): out[b] = [u + w * k for u, w in zip(out[b], t)]
+                    return out
+                def seen():   # how far the eyes have to turn from straight ahead, and how near it is
+                    view.update(); _g, two = self.eyes(p['name']); dg = bpy.context.evaluated_depsgraph_get(); e = o.evaluated_get(dg); b = e.pose.bones[how['bone']]; face = (self.root.evaluated_get(dg).matrix_world.inverted() @ e.matrix_world @ b.matrix).to_3x3().normalized() @ b.bone.matrix_local.to_3x3().inverted(); d = face.inverted() @ (goal - (two[0] + two[1]) / 2); far = d.length
+                    if far < .02: stop(f'{p["name"]} looks at something inside the head')
+                    return math.degrees(math.atan2(d.x, -d.y)), math.degrees(math.asin(d.z / far)), math.atan((two[0] - two[1]).length / 2 / far)
+                k = [0., 0.]; self.take(o, g, [turned(*k)]); left, up, near = seen(); most = how['eyes_most']; mine = [max(-m, min(m, v * how['eyes_share'])) for v, m in zip((left, up), most)]; step = [75., 50.]
+                for _ in range(12):
+                    off = [left - mine[0], up - mine[1]]; new = [max(-1., min(1., a + b / s)) for a, b, s in zip(k, off, step)]
+                    if max(map(abs, off)) < .2 or max(abs(a - b) for a, b in zip(k, new)) < 1e-4: break
+                    k = new; self.take(o, g, [turned(*k)]); left, up, near = seen()
+                limits = {c['name']: c for c in recipe['controls']}; eyes = how['eyes']; given = {n: max(limits[n]['min'], min(limits[n]['max'], v)) for n, v in ((eyes['left'], math.radians(left)), (eyes['up'], math.radians(up)), (eyes['together'], near))}
+                miss = max(abs(math.degrees(given[eyes['left']]) - left), abs(math.degrees(given[eyes['up']]) - up))
+                if miss > 1 and turn == (len(todo) > 1): print(f'{p["name"]}: cannot turn far enough to look at it. It is {miss:.0f} degrees further')
+                if own: own.retune(given); own.pose = {**own.pose, g['name']: [*(q for q in own.pose.get(g['name'], ()) if not (isinstance(q, dict) and set(q) == bones)), turned(*k)]}
+                else:
+                    for n, v in given.items(): root[n] = v
+                    root.update_tag()
+        view.update()
+
     def put_assembly(self, scene, p):
         safe(p['from']); called = renamed(self.r.get('prefix', f'{self.name}, ') + p['name'], self.name, self.called) if self.inside else self.r.get('prefix', f'{self.name}, ') + p['name']; holder = self.holder(p)
         file = recipes.child(p['from'], self.library, BESIDE)   # in its own repository, or beside this recipe
@@ -400,7 +451,7 @@ class Assembly:
         if self.level:   # fixed shapes, straight from its recipe
             a = Assembly(recipe, self.library, None, self.level, {k: self.number(v) for k, v in p.get('settings', {}).items()}, self.swap, self, called, None if recipes.meets(p) else p.get('pose')).build(scene); a.path, a.entry = p['from'], p; self.parts_of.append(a); self.theirs[p['name']] = a.places.__getitem__; self.roots[p['name']] = a.root; a.root.parent = holder; self.place_it(a.root, p)
             if recipes.meets(p): a.pose = self.meet(p, recipe, a.root, a.rigs.__getitem__, a.places.__getitem__, a.pieces.__getitem__)
-            return
+            self.within[p['name']] = recipe, lambda n: a.pieces.get(n) or a.rigs[n], a.root, a; return
         first = self.load(p['from'], 'collections', recipe['name']); view = bpy.context.view_layer; had = set(bpy.data.collections); were = set(bpy.data.objects); scene.collection.children.link(first); first.override_hierarchy_create(scene, view, do_fully_editable=True)
         new = next(c for c in bpy.data.collections if c not in had and c.override_library and c.override_library.reference == first)
         for up in [scene.collection, *(c for c in bpy.data.collections if not c.library)]: [up.children.unlink(c) for c in list(up.children) if c in (first, new)]
@@ -415,6 +466,7 @@ class Assembly:
         if p.get('pose'): view.update()   # a linked rig has no pose until then
         if recipes.meets(p): view.update(); self.meet(p, recipe, root, *[self.theirs[p['name']]] * 3)
         else: [self.take(self.theirs[p['name']](g['name']), g, p['pose'][g['name']]) for g in recipe.get('rigs', []) if g['name'] in p.get('pose', {})]
+        self.within[p['name']] = recipe, self.theirs[p['name']], root, None
         shown = self.showing(p); self.drive(root, '["Shown"]', -1, 'VIS' if shown == 1 else f'({shown[1:] if is_formula(shown) else shown})*VIS')
 
     def build(self, scene):
@@ -474,6 +526,7 @@ class Assembly:
             g, settings = self.choices()
             for p in todo:
                 if any('choose' in m for m in p.get('materials', {}).values()): self.modifier(self.pieces[p['name']], g, settings)
+        if any('look' in p for p in r.get('assemblies', [])): self.look()
         if not self.inside: self.top.asset_mark(); [self.cols[n].asset_mark() for n in loose]; bpy.context.view_layer.update()
         return self
 

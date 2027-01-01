@@ -488,7 +488,8 @@
        "type": "number"
       }
      },
-     "on": {
+     "look": {"type": "object", "additionalProperties": false, "description": "What a figure looks at: an assembly, with or without a place in it, a piece, or a point", "properties": {"assembly": {"type": "string"}, "place": {"type": "string"}, "piece": {"type": "string"}, "point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}, "at": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}},
+      "on": {
       "description": "The name of a place, or a place in an assembly that is used here: {\"assembly\": name, \"place\": name}. Add \"by\" to put it down by a place of its own"
      },
      "from": {
@@ -984,7 +985,8 @@
        }
       }
      },
-     "limits_on": {
+     "looks": {"type": "object", "description": "How this figure looks at something", "additionalProperties": false, "required": ["from", "bone", "eyes", "eyes_share", "eyes_most", "turn"], "properties": {"from": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}, "description": "The pieces that are its eyes, left first"}, "bone": {"type": "string", "description": "The bone that carries them"}, "eyes": {"type": "object", "additionalProperties": false, "required": ["left", "up", "together"], "properties": {"left": {"type": "string"}, "up": {"type": "string"}, "together": {"type": "string"}}, "description": "The controls that turn them"}, "eyes_share": {"type": "number", "minimum": 0, "maximum": 1, "description": "How much of a turn the eyes do. The bones do the rest"}, "eyes_most": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}, "description": "How far the eyes turn before the bones do all the rest, in degrees sideways and up or down. If the bones run out, the eyes go further"}, "turn": {"type": "object", "additionalProperties": false, "required": ["left", "right", "up", "down"], "properties": {"left": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}, "right": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}, "up": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}, "down": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}}, "description": "The furthest each bone turns, in degrees"}}},
+       "limits_on": {
       "description": "0 turns the limits off. A number, or a formula"
      },
      "poses": {
