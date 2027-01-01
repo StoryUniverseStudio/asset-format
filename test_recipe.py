@@ -205,6 +205,10 @@ class Recipes(unittest.TestCase):
         r = {'pieces': [{'name': n} for n in (*o, 'left out')], 'places': [{'name': 'seat', 'clears': {'piece': 'body'}}], 'rigs': [{'sizes': {'sit': {'settle': [{'onto': 'lap'}]}}}]}
         back = c.Assembly.only(None, r, o.get); self.assertEqual({n: x.hide_viewport for n, x in o.items()}, {'lap': False, 'shirt': True, 'body': False, 'hair': True}); self.assertTrue(line.mute)
         back(); self.assertEqual({n: x.hide_viewport for n, x in o.items()}, {'lap': True, 'shirt': False, 'body': True, 'hair': False}); self.assertEqual((line.mute, old.mute), (False, True))
+    def test_whole_numbers(self):   # a whole default asks for a control that only takes whole numbers
+        for more, words in (({'max': .03}, 'limits that are not whole. Write 0.0'), ({'min': -.5, 'max': 1}, 'Write 0.0'), ({'max': 1, 'unit': 'm'}, 'a unit. Write 0.0'), ({'max': 3}, None), ({'max': 3.0}, None), ({'default': 0.0, 'max': .03, 'unit': 'm'}, None)):
+            r = copy.deepcopy(GOOD); r['controls'].append({'name': 'Lift', 'as': 'lift', 'default': 0, 'min': 0, **more}); r['pieces'][0]['at'] = [0, 0, '=W/2+lift']; got = faults(r)
+            self.assertTrue(any(words in q for q in got), (more, got)) if words else self.assertEqual(got, [], more)
     def test_the_same_entry_twice(self):   # the one underneath may come to need what the one on top already lists
         with tempfile.TemporaryDirectory() as d:
             same = {'uses': {'board': 'github:someone/board', 'b': 'github:someone/b'}, 'parts': {'Board': 'board/Board'}, 'materials': {'Oak': 'oak/Oak'}}; f, top = self.on(d, same, lambda r: r.update(uses={'board': 'github:someone/board', 'oak': 'github:someone/oak'})); self.assertEqual(faults(whole(f, top), top, f.parent), [])

@@ -369,6 +369,7 @@ def faults(recipe, library=None, beside=None, chosen=None):
         for n in sorted(n for n, c in Counter(names).items() if c > 1): bad(f'two things use the {what} {n}')
     for c in controls:
         if not c['min'] <= c['default'] <= c['max']: bad(f'{c["name"]} starts outside its limits')
+        if type(c['default']) is int and ('unit' in c or any(c[k] != int(c[k]) for k in ('min', 'max'))): bad(f'{c["name"]} starts at {c["default"]}, which makes it a whole number, but it has {"a unit" if "unit" in c else "limits that are not whole"}. Write {c["default"]}.0')
         if 'choices' in c and c.get('on_off'): bad(f'{c["name"]} has both choices and on_off')
         if 'choices' in c:
             if [q['value'] for q in c['choices']] != list(range(int(c['min']), int(c['max']) + 1)): bad(f'{c["name"]} needs one choice for each whole number from its smallest to its largest, in order')

@@ -113,6 +113,8 @@ New in 1.6.0. A program that shows a control to people needs more than a number.
 | `"motion_lost": true` | It moves something in a way that `motion` can't describe, such as a blind folding up |
 | `"id": "drawer_side"` | A name for other programs that never changes. Without it, the control's name is its identity |
 
+**A whole `default` makes a control that only takes whole numbers.** Write `0.0`, not `0`, for anything in between, and for anything with a `unit`.
+
 **In Blender, a control with choices is still a plain number.** Blender can show a menu instead, but don't use one: adding or removing a menu makes Blender drop the choices already saved in files that link to the assembly.
 
 **Motion in ready-made versions.** Nothing follows the controls there, so each object that a motion control moves carries a `motion` property. It's worked out from the recipe, for the settings that version was built with:
