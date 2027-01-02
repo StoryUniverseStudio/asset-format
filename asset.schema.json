@@ -14,7 +14,7 @@
     "title": { "type": "string", "minLength": 1 },
     "description": { "type": "string", "minLength": 1 },
     "version": { "$ref": "#/$defs/version", "description": "This release. Its git tag is the same with a v in front, such as v1.2.0." },
-    "type": { "enum": ["model", "material", "effect", "assembly"], "description": "An assembly is made of separate objects from other assets." },
+    "type": { "enum": ["model", "material", "effect", "assembly", "motion"], "description": "An assembly is made of separate objects from other assets. A motion holds only animation, and is new in 1.16.0." },
     "license": { "type": "string", "minLength": 1, "description": "An SPDX licence identifier, such as CC0-1.0." },
     "repository": { "type": "string", "pattern": "^https://github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" },
     "tags": {
@@ -57,7 +57,7 @@
             "additionalProperties": false,
             "properties": {
               "name": { "type": "string", "minLength": 1 },
-              "kind": { "enum": ["node_group", "collection", "object", "material"] },
+              "kind": { "enum": ["node_group", "collection", "object", "material", "action"] },
               "file": { "$ref": "#/$defs/blend" },
               "settings": {
                 "type": "array",
@@ -79,6 +79,7 @@
               },
               "slots": { "$ref": "#/$defs/names", "description": "The materials it takes." },
               "attributes": { "$ref": "#/$defs/names", "description": "For a shape, what it writes on its surface for materials to use. For a material, what it reads." },
+              "animation": {"type": "object", "required": ["slots", "start", "end", "fps", "loops"], "additionalProperties": false, "description": "For an action. New in 1.16.0.", "properties": {"slots": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 3}, "description": "The identifiers of its slots in Blender, such as OBHuman figure, rig. The first two letters say what it moves: OB is an object."}, "start": {"type": "integer", "description": "The first frame."}, "end": {"type": "integer", "description": "The frame after the last one, which is not played. In a loop, it has the same pose as the first. The length is end minus start."}, "fps": {"type": "number", "minimum": 1, "description": "The speed it was made for."}, "loops": {"type": "boolean"}}},
               "rigs": { "type": "array", "minItems": 1, "description": "An assembly's skeletons, from its recipe. New in 1.8.0.", "items": { "type": "object", "required": ["name", "poses", "limits"], "additionalProperties": false, "properties": {
                 "name": { "type": "string", "minLength": 1 },
                 "poses": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "The poses that come with it." },
@@ -229,7 +230,7 @@
       "required": ["kind", "name"],
       "additionalProperties": false,
       "description": "One entry in interface offers. It needs both, because an object and a node group can have the same name.",
-      "properties": { "kind": { "enum": ["node_group", "collection", "object", "material"] }, "name": { "type": "string", "minLength": 1 } }
+      "properties": { "kind": { "enum": ["node_group", "collection", "object", "material", "action"] }, "name": { "type": "string", "minLength": 1 } }
     },
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
     "blend": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9 _.,()-]*\\.blend$" },

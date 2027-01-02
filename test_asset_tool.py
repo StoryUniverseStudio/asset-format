@@ -42,6 +42,12 @@ class Format(unittest.TestCase):
         self.assertEqual(self.bad(interface=ok), []); self.assertEqual(self.bad(interface={'offers': [{**thing, 'file': 'Box, open.blend'}]}), [])
         for c in ({'offers': 1}, {'offers': []}, *({'offers': [{**thing, **x}]} for x in ({'file': '../a.blend'}, {'kind': 'mesh'}, {'settings': [{'name': 'a', 'type': 'float'}]}, {'settings': [{'name': 'a', 'type': 'number', 'min': '0'}]}, {'settings': [{'name': 'a', 'type': 'number', 'min': True}]}, {'slots': ['a', 'a']})), {'attachments': [{'name': 'a', 'location': [0, 0]}]}, {'attachments': [{'name': 'a', 'location': [0, 0, 0, 0]}]}, {'colour': 1}): self.assertTrue(self.bad(interface={**ok, **c}), c)
         self.assertTrue(self.bad(interface={}))
+    def test_animation(self):
+        walk = {'name': 'Walk', 'kind': 'action', 'file': 'Walk.blend', 'animation': {'slots': ['OBrig'], 'start': 1, 'end': 27, 'fps': 24, 'loops': True}}; new = {'$schema': 'https://example.com/v1.16.0/asset.schema.json'}; self.assertEqual(self.bad(type='motion', interface={'offers': [walk]}), [])
+        for c in ({'slots': []}, {'end': 27.5}, {'start': '1'}, {'fps': 0}, {'loops': 1}, {'speed': 1}): self.assertTrue(self.bad(interface={'offers': [{**walk, 'animation': {**walk['animation'], **c}}]}), c)
+        said = lambda offers, **k: ' | '.join(T.named_faults(Path('.'), {**GOOD, 'type': 'motion', **new, **k, 'interface': {'offers': offers}})); self.assertEqual(said([walk]), ''); plain = {k: v for k, v in walk.items() if k != 'animation'}
+        for text, got in (('needs animation', said([plain])), ('only offer actions', said([walk, {'name': 'Box', 'kind': 'object', 'file': 'Walk.blend'}])), ('v1.16.0', said([walk], **{'$schema': 'https://example.com/v1.15.0/asset.schema.json'})), ('cannot have animation', said([{**walk, 'kind': 'object'}], type='model'))): self.assertIn(text, got)
+        change = lambda **c: ' | '.join(T.breaks({'offers': [walk]}, {'offers': [{**walk, 'animation': {**walk['animation'], **c}}]})); self.assertEqual(change(), ''); self.assertIn('lost the slot OBrig', change(slots=['OBother'])); self.assertIn('other frames', change(end=31))
     def test_pretty(self): d = {**GOOD, 'tags': ['a'] * 80}; self.assertEqual(json.loads(T.pretty(d)), d); self.assertLess(max(map(len, T.pretty(d).splitlines())), 141)
     def test_which_format(self):
         for v, want in (('v1.2.0', False), ('v1.3.0', True), ('v1.10.1', True), ('v2.0.0', True)): self.assertEqual(T.follows_links({'$schema': f'https://example.com/{v}/asset.schema.json'}), want, v)

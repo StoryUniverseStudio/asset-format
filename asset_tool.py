@@ -156,7 +156,7 @@ UNIT = {'DISTANCE': 'm', 'ANGLE': 'rad', 'FACTOR': 'factor'}
 def openit(f): bpy.ops.wm.open_mainfile(filepath=f, load_ui=False, use_scripts=False)
 
 def marked(f):   # what a file offers as its own. Copies of other assets' parts are not marked
-    with bpy.data.libraries.load(f, link=True, assets_only=True) as (a, b): return {k: list(getattr(a, k)) for k in ('node_groups', 'materials', 'objects', 'collections')}
+    with bpy.data.libraries.load(f, link=True, assets_only=True) as (a, b): return {k: list(getattr(a, k)) for k in ('node_groups', 'materials', 'objects', 'collections', 'actions')}
 
 def choices(group, name, seen=()):   # the words a menu setting offers, found by following it to the switch that uses it
     if group in seen: return []
@@ -276,6 +276,11 @@ for job in jobs:
                     if x.bl_idname == 'ShaderNodeAttribute' and x.attribute_name: reads.add(x.attribute_name)
                     if x.bl_idname == 'ShaderNodeGroup' and x.node_tree and x.node_tree not in trees: trees.append(x.node_tree)
             got['offers'].append({'name': n, 'kind': 'material', 'file': f, 'attributes': sorted(reads)})
+        for n in sorted(offers[f]['actions']):   # a pose has only one frame, and is listed with its rig
+            a = bpy.data.actions[n]; first, last = a.frame_range; s = bpy.context.scene.render
+            if last <= first: continue
+            if first % 1 or last % 1: bad(f'{n} starts or ends between two frames'); continue
+            got['offers'].append({'name': n, 'kind': 'action', 'file': f, 'animation': {'slots': [x.identifier for x in a.slots], 'start': int(first), 'end': int(last) + (not a.use_cyclic), 'fps': num(s.fps / s.fps_base), 'loops': bool(a.use_cyclic)}})
     got['offers'] = [{k: v for k, v in x.items() if v != []} for x in got['offers']]
     if not got['offers']: bad('nothing in its adjustable files is marked as an asset'); r['interface'] = None
     owners = {}
@@ -329,6 +334,9 @@ def breaks(old, new):
                 a, b = ({q: i + x.get('min', 0) for i, q in enumerate(c)} for x, c in ((s, a), (t, b)))
                 if any(b.get(q) != i for q, i in a.items()): out.append(f'{w} has choices that changed their number or name')
             elif set(a) - set(b): out.append(f'{w} lost the choice {sorted(set(a) - set(b))[0]}')
+        if o['kind'] == 'action':
+            was, now = o['animation'], n['animation']; out += [f'{at} lost the slot {x}' for x in was['slots'] if x not in now['slots']]
+            if any(was[k] != now[k] for k in ('start', 'end', 'fps', 'loops')): out.append(f'{at} has other frames or another speed, or its looping has changed')
         for k in ('slots', 'attributes') if o['kind'] == 'node_group' else ():
             out += [f'{at} lost the {k[:-1]} {x}' for x in o.get(k, []) if x not in n.get(k, [])]
     return out
@@ -353,6 +361,10 @@ def named_faults(r, data):
     """What's wrong with presets, movement, provides and needs. Each has to point to exactly one thing the asset offers, and to settings it has."""
     out = []; used = [k for k in ('presets', 'movement', 'provides', 'needs') if k in data]; offers = data.get('interface', {}).get('offers', [])
     if used and '$schema' in data and not since(data, 1, 7): out.append(f'it has {used[0]}, so $schema should point to v1.7.0 or later')
+    moves = [o for o in offers if o['kind'] == 'action']
+    if (moves or data.get('type') == 'motion') and '$schema' in data and not since(data, 1, 16): out.append('it holds animation, so $schema should point to v1.16.0 or later')
+    if data.get('type') == 'motion' and offers != moves: out.append('a motion can only offer actions')
+    out += [f'{o["name"]} {"is an action, so it needs" if o["kind"] == "action" else "is not an action, so it cannot have"} animation' for o in offers if (o['kind'] == 'action') != ('animation' in o)]
     def offer(at, e):
         got = [o for o in offers if (o['kind'], o['name']) == (e['offer']['kind'], e['offer']['name'])]
         if len(got) != 1: out.append(f'{at} is for the {e["offer"]["kind"]} {e["offer"]["name"]}, which {"is offered more than once" if got else "is not in interface offers"}')

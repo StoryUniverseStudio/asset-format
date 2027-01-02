@@ -58,7 +58,7 @@ This puts the repositories that Strongbox needs in folders beside it, at version
 | `name` | Yes | The repository's name, and the name its folder must have |
 | `title`, `description` | Yes | For people |
 | `version` | Yes | This release. Its git tag is the same with a `v` in front |
-| `type` | Yes | `model`, `material`, `effect` or `assembly`. An assembly is made of separate objects from other assets |
+| `type` | Yes | `model`, `material`, `effect`, `assembly` or `motion`. An assembly is made of separate objects from other assets. A motion holds only animation, and is new in 1.16.0 |
 | `license` | Yes | An [SPDX identifier](https://spdx.org/licenses/) |
 | `repository` | Yes | Its GitHub address |
 | `tags` | No | Words to find it by, explained below. New in 1.2.0 |
@@ -151,8 +151,9 @@ This lets a program find out what it can use and change, without opening Blender
 }
 ```
 
-- **`offers`** is everything to link to: node groups, collections, objects and materials.
+- **`offers`** is everything to link to: node groups, collections, objects, materials and, from 1.16.0, actions.
 - **`settings`** have a type, the starting value and the limits. Units are `m`, `rad`, or `factor` for 0 to 1. A whole number with `choices` lists what each number means, starting from `min`.
+- **`animation`** is for an action: the identifiers of its `slots`, its `start` and `end` frames, its `fps`, and whether it `loops`. The `end` frame isn't played, so the length is `end` minus `start`. In a loop, it has the same pose as the first frame. Poses aren't listed here, because they come with their rig.
 - **`slots`** are the materials a shape takes. **`attributes`** are what a shape writes on its surface, or what a material reads. If the names match, they work together.
 - **`ready_made`** lists the files with fixed shapes or smaller textures, and the sizes in metres.
 - **`attachments`** are places where other things join on. The location is with every setting at its starting value. `moves_with` lists the settings that change it, and `of` says which offer it's on.
@@ -267,6 +268,7 @@ This was made with AI assistance, using **Claude Opus 5.6** by [Anthropic](https
 
 ## Versions
 
+- **1.16.0:** an asset can be animation. `type` can be `motion`, and `interface` lists each action with its slots, frames and speed, and whether it loops. Everything from before works the same
 - **1.15.0:** people can be dressed. `wears` is a short list of garments, from the skin outwards, and each garment's own file says how it's worn. `garments` in `asset.json` lists the clothes a repository holds. Finding a pose for someone dressed is much faster. Something that hands rest on, or that is kept clear of a desk, can no longer have a `show` formula. Every recipe made before this builds as it did
 - **1.14.2:** a version can be built with only the files its list names. Before, a folder was asked for even if only other versions used it, such as the brass, pine and rosewood in Strongbox. Nothing else changes
 - **1.14.1:** fixes adjustable scenes inside scenes inside scenes. When opened, pieces that use a collection, such as a strongbox and its nails, could move out of place and leave hidden copies in the file. Build the inner scene again first, then the outer one. Nothing else changes
